@@ -634,6 +634,12 @@
 
               <!-- Right HUD Controls -->
               <div class="flex items-center gap-1.5 shrink-0">
+                <!-- Translucent Human Model Overlay Toggle (ON by default) -->
+                <button id="btn-toggle-ghost" type="button" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-teal-500/90 hover:bg-teal-400 text-slate-950 border border-teal-200 backdrop-blur-md transition cursor-pointer" title="เปิด/ปิดโมเดลคนจำลองซ้อนทับบนตัว">
+                  <span>👤</span>
+                  <span class="hidden sm:inline" id="ghost-label-text">โมเดลเปิด</span>
+                </button>
+
                 <!-- Science Mode Toggle (Visible ONLY when Admin Mode + Science Switch enabled) -->
                 <button id="btn-toggle-science" type="button" class="hidden inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900/85 hover:bg-slate-800 text-slate-100 border border-white/25 backdrop-blur-md transition cursor-pointer">
                   <span>🔬</span>
@@ -1454,6 +1460,7 @@
       lastSpokenKey: '',
       lastCorrectionSpokenTs: 0,
       midHoldCueSpoken: false,
+      showGhostGuide: true,
       scienceMode: false,
       adminUnlocked: false,
       adminScienceEnabled: true,
@@ -2321,23 +2328,23 @@
     }
 
     function buildSimulatedPoints(exId, side, poseKey, progressPct, injectFault) {
-      const p = progressPct / 100;
+      const pts = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, v: 0 }));
+      const p = Math.max(0, Math.min(1, progressPct / 100));
       const dir = side === 'left' ? -1 : 1;
-      const pts = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, v: 1 }));
-      const cx = 0.5, sy = 0.48, sw = 0.24;
+      const cx = 0.5, sy = 0.48, sw = 0.26;
 
-      // Default neutral upper body in screen space (left side of screen = user's right side when mirrored)
+      // Default neutral upper body in screen space (mirrored: user's LEFT = screen left < cx, user's RIGHT = screen right > cx)
       pts[0] = { x: cx, y: sy - 0.19, z: -0.04, v: 1 };          // Nose
-      pts[7] = { x: cx + 0.05, y: sy - 0.19, z: 0, v: 1 };      // Left ear
-      pts[8] = { x: cx - 0.05, y: sy - 0.19, z: 0, v: 1 };      // Right ear
-      pts[11] = { x: cx + sw / 2, y: sy, z: 0, v: 1 };          // Left shoulder (viewer right)
-      pts[12] = { x: cx - sw / 2, y: sy, z: 0, v: 1 };          // Right shoulder (viewer left)
-      pts[13] = { x: cx + sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Left elbow
-      pts[14] = { x: cx - sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Right elbow
-      pts[15] = { x: cx + sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Left wrist
-      pts[16] = { x: cx - sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Right wrist
-      pts[23] = { x: cx + sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Left hip
-      pts[24] = { x: cx - sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Right hip
+      pts[7] = { x: cx - 0.05, y: sy - 0.19, z: 0, v: 1 };      // Left ear (screen left)
+      pts[8] = { x: cx + 0.05, y: sy - 0.19, z: 0, v: 1 };      // Right ear (screen right)
+      pts[11] = { x: cx - sw / 2, y: sy, z: 0, v: 1 };          // Left shoulder (screen left)
+      pts[12] = { x: cx + sw / 2, y: sy, z: 0, v: 1 };          // Right shoulder (screen right)
+      pts[13] = { x: cx - sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Left elbow
+      pts[14] = { x: cx + sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Right elbow
+      pts[15] = { x: cx - sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Left wrist
+      pts[16] = { x: cx + sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Right wrist
+      pts[23] = { x: cx - sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Left hip
+      pts[24] = { x: cx + sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Right hip
 
       if (poseKey === 'neutral') {
         if (injectFault) {
@@ -2350,48 +2357,46 @@
       if (exId === 'neck') {
         const angRad = ((30 * p) * Math.PI) / 180;
         const neckLen = 0.19;
-        // Mirrored: user tilts right -> moves toward viewer's right (+x) or viewer's left (-x)?
-        // Keep mirrored intuitive: screen right (+x) when dir === 1
+        // Mirrored: user tilts right (dir = 1) -> head moves to screen right (+x)
         pts[0].x = cx + Math.sin(angRad) * neckLen * dir;
         pts[0].y = sy - Math.cos(angRad) * neckLen;
         if (injectFault) {
-          if (dir === 1) pts[12].y -= 0.07;
-          else pts[11].y -= 0.07;
+          if (dir === 1) pts[11].y -= 0.07;
+          else pts[12].y -= 0.07;
         }
       } else if (exId === 'shoulders') {
         if (poseKey === 'lift') {
           if (dir === 1) {
-            pts[14] = { x: cx - sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
-            pts[16] = { x: cx - sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
+            pts[14] = { x: cx + sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
+            pts[16] = { x: cx + sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
           } else {
-            pts[13] = { x: cx + sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
-            pts[15] = { x: cx + sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
+            pts[13] = { x: cx - sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
+            pts[15] = { x: cx - sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
           }
         } else {
           if (dir === 1) {
-            pts[14] = { x: cx - sw * 0.5 + sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
-            pts[16] = { x: cx - sw * 0.35 + sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
+            pts[14] = { x: cx + sw * 0.5 - sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
+            pts[16] = { x: cx + sw * 0.35 - sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
             if (injectFault) pts[12].y -= 0.08;
           } else {
-            pts[13] = { x: cx + sw * 0.5 - sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
-            pts[15] = { x: cx + sw * 0.35 - sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
+            pts[13] = { x: cx - sw * 0.5 + sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
+            pts[15] = { x: cx - sw * 0.35 + sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
             if (injectFault) pts[11].y -= 0.08;
           }
         }
       } else if (exId === 'chest') {
-        // W-Stretch: elbows wide & bent ~92 deg, wrists up, elbows pulled back (z >= shoulder.z)
-        pts[13] = { x: cx + sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
-        pts[14] = { x: cx - sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
-        pts[15] = { x: cx + sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
-        pts[16] = { x: cx - sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
+        pts[13] = { x: cx - sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
+        pts[14] = { x: cx + sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
+        pts[15] = { x: cx - sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
+        pts[16] = { x: cx + sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
       } else if (exId === 'upperback') {
         if (poseKey === 'raise') {
           if (dir === 1) {
-            pts[13] = { x: cx + sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
-            pts[15] = { x: cx + sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
+            pts[13] = { x: cx - sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
+            pts[15] = { x: cx - sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
           } else {
-            pts[14] = { x: cx - sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
-            pts[16] = { x: cx - sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
+            pts[14] = { x: cx + sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
+            pts[16] = { x: cx + sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
           }
         } else {
           const bend = (injectFault ? 4 : 20 * p) * dir;
@@ -2400,25 +2405,25 @@
           pts[11].y = sy - Math.sin(rad) * 0.12;
           pts[12].y = sy + Math.sin(rad) * 0.12;
           if (dir === 1) {
-            pts[13] = { x: cx + sw * 0.45 - 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
-            pts[15] = { x: cx + sw * 0.22 - 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
+            pts[13] = { x: cx - sw * 0.45 + 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
+            pts[15] = { x: cx - sw * 0.22 + 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
           } else {
-            pts[14] = { x: cx - sw * 0.45 + 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
-            pts[16] = { x: cx - sw * 0.22 + 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
+            pts[14] = { x: cx + sw * 0.45 - 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
+            pts[16] = { x: cx + sw * 0.22 - 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
           }
         }
       } else if (exId === 'wrists') {
         if (poseKey === 'prayer') {
-          pts[13] = { x: cx + sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
-          pts[14] = { x: cx - sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
-          pts[15] = { x: cx + 0.03 + 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
-          pts[16] = { x: cx - 0.03 - 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
+          pts[13] = { x: cx - sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
+          pts[14] = { x: cx + sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
+          pts[15] = { x: cx - 0.03 - 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
+          pts[16] = { x: cx + 0.03 + 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
         } else {
           const dropY = injectFault ? sy + 0.02 : sy + 0.06 + 0.13 * p;
-          pts[13] = { x: cx + sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
-          pts[14] = { x: cx - sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
-          pts[15] = { x: cx + 0.025, y: dropY, z: -0.08, v: 1 };
-          pts[16] = { x: cx - 0.025, y: dropY, z: -0.08, v: 1 };
+          pts[13] = { x: cx - sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
+          pts[14] = { x: cx + sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
+          pts[15] = { x: cx - 0.025, y: dropY, z: -0.08, v: 1 };
+          pts[16] = { x: cx + 0.025, y: dropY, z: -0.08, v: 1 };
         }
       }
       return pts;
@@ -2547,29 +2552,30 @@
           };
         }
 
-        // Cross-body check: wrist crosses centerline toward opposite side
+        // Cross-body check in mirrored space: right wrist crosses toward screen left (< shMidX), left wrist toward screen right (> shMidX)
         const crossDist = round.side === 'right'
-          ? (activeWr.x - shMidX) / shWidth
-          : (shMidX - activeWr.x) / shWidth;
+          ? (shMidX - activeWr.x) / shWidth
+          : (activeWr.x - shMidX) / shWidth;
         const minCross = isStiff ? 0.05 : 0.16;
         const crossOk = crossDist >= minCross;
         const matched = crossOk && elHeightOk && antiShrugOk;
+
         let correction = '';
-        if (!antiShrugOk) correction = 'กดหัวไหล่ลง อย่ายักไหล่ชิดหู';
-        else if (!crossOk) correction = 'ดึงแขนพาดข้ามแกนกลางหน้าอกเพิ่มอีกนิด';
-        else if (!elHeightOk) correction = 'ประคองแขนให้อยู่ระดับหน้าอก';
+        if (!antiShrugOk) correction = 'กดหัวไหล่ลงต่ำ อย่ายักไหล่ขึ้นชิดหู';
+        else if (!elHeightOk) correction = 'ยกแขนให้อยู่ในระดับหน้าอก ไม่ปล่อยศอกตก';
+        else if (!crossOk) correction = 'ดึงแขนพาดข้ามแกนกลางหน้าอกเพิ่มอีกเล็กน้อย';
 
         return {
           matched,
-          metric: Math.round(Math.max(0, (crossDist + 0.5) * 100)),
+          metric: Math.max(0, Math.min(100, Math.round((crossDist / 0.45) * 100))),
           unit: '%',
-          targetText: `≥ ${Math.round((minCross + 0.5) * 100)}%`,
+          targetText: 'พาดข้ามอก',
           hint: matched ? getRoundMuscleCue('shoulders', round.side).short : step.hint,
           correction,
           rules: [
-            { label: 'ดึงแขนพาดข้ามอก', ok: crossOk },
-            { label: 'ระดับข้อศอกพอดี', ok: elHeightOk },
-            { label: 'ไม่ยักไหล่ (Anti-Cheat)', ok: antiShrugOk }
+            { label: 'พาดแขนข้ามแกนกลางอก', ok: crossOk },
+            { label: 'รักษาระดับแขนแนวอก', ok: elHeightOk },
+            { label: 'ไม่ยักไหล่ชิดหู (Anti-Cheat)', ok: antiShrugOk }
           ]
         };
       }
@@ -2614,7 +2620,6 @@
       // 4. UPPER BACK / LATERAL SIDE BEND
       if (ex.id === 'upperback') {
         const raisedWr = round.side === 'right' ? lWr : rWr;
-        const raisedSh = round.side === 'right' ? lSh : rSh;
         const armUp = raisedWr.y < nose.y + 0.04;
 
         if (step.poseKey === 'raise') {
@@ -2672,7 +2677,7 @@
 
         const wrAvgY = (lWr.y + rWr.y) / 2;
         const elAvgY = (lEl.y + rEl.y) / 2;
-        const pressDiff = (elAvgY - wrAvgY) / shWidth; // smaller/closer to 0 means forearms parallel to floor
+        const pressDiff = (elAvgY - wrAvgY) / shWidth;
         const maxGap = isStiff ? 0.45 : 0.30;
         const pressedLow = pressDiff <= maxGap;
         const elbowsOut = Math.abs(lEl.x - rEl.x) >= shWidth * 1.05;
@@ -2701,104 +2706,433 @@
       return { matched: false, metric: 0, unit: '°', targetText: '-', hint: step.hint, correction: '', rules: [] };
     }
 
-    function drawGhostGuide(ctx, w, h, exId, side, poseKey, matched, hasFault) {
-      const cx = state.anchorCx * w;
-      const cy = state.anchorCy * h;
-      const sw = Math.max(90, Math.min(w * 0.42, state.anchorSw * w));
-      const color = matched ? 'rgba(52, 211, 153, 0.72)' : (hasFault ? 'rgba(251, 191, 36, 0.78)' : 'rgba(56, 189, 248, 0.65)');
-      const fill = matched ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 165, 233, 0.10)';
-      const dir = side === 'left' ? -1 : 1;
-
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.fillStyle = fill;
-      ctx.lineWidth = Math.max(4, sw * 0.032);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.setLineDash([10, 7]);
-
-      const headR = sw * 0.27;
-      let headX = cx, headY = cy - sw * 0.64;
-      if (exId === 'neck' && (poseKey === 'tilt' || poseKey === 'hold')) {
-        headX = cx + sw * 0.28 * dir;
-        headY = cy - sw * 0.56;
-      } else if (exId === 'upperback' && (poseKey === 'bend' || poseKey === 'hold')) {
-        headX = cx + sw * 0.26 * dir;
-        headY = cy - sw * 0.58;
-      }
-
-      // Head silhouette
+    // Helper: Cross-browser rounded rectangle path (safe on older iOS Safari)
+    function drawRoundedRectPath(ctx, x, y, w, h, r) {
+      const rr = Math.min(r, w / 2, h / 2);
       ctx.beginPath();
-      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      ctx.moveTo(x + rr, y);
+      ctx.lineTo(x + w - rr, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+      ctx.lineTo(x + w, y + h - rr);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+      ctx.lineTo(x + rr, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+      ctx.closePath();
+    }
 
-      // Shoulders & Torso
-      const lx = cx - sw * 0.5, rx = cx + sw * 0.5;
+    // Helper: Draw a realistic tapered anatomical limb segment (upper arm / forearm)
+    function drawAnatomicalLimb(ctx, x1, y1, x2, y2, r1, r2) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) return;
+      const ang = Math.atan2(dy, dx);
+      const nx = -Math.sin(ang);
+      const ny = Math.cos(ang);
+
       ctx.beginPath();
-      ctx.moveTo(lx, cy);
-      ctx.lineTo(rx, cy);
-      ctx.lineTo(cx + sw * 0.42, cy + sw * 0.95);
-      ctx.lineTo(cx - sw * 0.42, cy + sw * 0.95);
+      ctx.moveTo(x1 + nx * r1, y1 + ny * r1);
+      ctx.lineTo(x2 + nx * r2, y2 + ny * r2);
+      ctx.arc(x2, y2, r2, ang + Math.PI / 2, ang - Math.PI / 2, true);
+      ctx.lineTo(x1 - nx * r1, y1 - ny * r1);
+      ctx.arc(x1, y1, r1, ang - Math.PI / 2, ang + Math.PI / 2, true);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
+    }
 
-      // Target arms silhouette
-      ctx.setLineDash([]);
-      ctx.lineWidth = Math.max(6, sw * 0.055);
-      if (exId === 'chest' && (poseKey === 'wpose' || poseKey === 'hold')) {
-        // W shape
+    // Helper: Draw a clear translucent human hand (open palm with fingers or prayer side-view)
+    function drawHumanHand(ctx, wx, wy, angleRad, handScale, thumbSide = 1, style = 'open') {
+      ctx.save();
+      ctx.translate(wx, wy);
+      ctx.rotate(angleRad);
+
+      if (style === 'prayer') {
         ctx.beginPath();
-        ctx.moveTo(lx, cy);
-        ctx.lineTo(cx - sw * 0.96, cy + sw * 0.25);
-        ctx.lineTo(cx - sw * 1.06, cy - sw * 0.48);
-        ctx.moveTo(rx, cy);
-        ctx.lineTo(cx + sw * 0.96, cy + sw * 0.25);
-        ctx.lineTo(cx + sw * 1.06, cy - sw * 0.48);
+        ctx.moveTo(-handScale * 0.2, -handScale * 0.36);
+        ctx.quadraticCurveTo(handScale * 0.65, -handScale * 0.38, handScale * 1.45, -handScale * 0.14);
+        ctx.quadraticCurveTo(handScale * 1.65, 0, handScale * 1.45, handScale * 0.14);
+        ctx.quadraticCurveTo(handScale * 0.65, handScale * 0.38, -handScale * 0.2, handScale * 0.36);
+        ctx.closePath();
+        ctx.fill();
         ctx.stroke();
-      } else if (exId === 'shoulders' && poseKey !== 'neutral') {
-        const startX = dir === 1 ? lx : rx;
-        const endX = dir === 1 ? cx + sw * 0.36 : cx - sw * 0.36;
         ctx.beginPath();
-        ctx.moveTo(startX, cy + sw * 0.05);
-        ctx.lineTo(endX, cy + sw * 0.14);
+        ctx.moveTo(-handScale * 0.1, 0);
+        ctx.lineTo(handScale * 1.48, 0);
         ctx.stroke();
-      } else if (exId === 'upperback' && poseKey !== 'neutral') {
-        const startX = dir === 1 ? rx : lx;
-        const tipX = poseKey === 'raise' ? startX : cx - sw * 0.08 * dir;
-        ctx.beginPath();
-        ctx.moveTo(startX, cy);
-        ctx.lineTo(startX, cy - sw * 0.65);
-        ctx.lineTo(tipX, cy - sw * 1.05);
+      } else {
+        const pLen = handScale * 0.85;
+        const pW = handScale * 0.44;
+        drawRoundedRectPath(ctx, -handScale * 0.12, -pW, pLen, pW * 2, handScale * 0.28);
+        ctx.fill();
         ctx.stroke();
-      } else if (exId === 'wrists' && poseKey !== 'neutral') {
-        const wy = poseKey === 'prayer' ? cy + sw * 0.28 : cy + sw * 0.56;
-        ctx.beginPath();
-        ctx.moveTo(lx, cy);
-        ctx.lineTo(cx - sw * 0.72, wy);
-        ctx.lineTo(cx - sw * 0.04, wy);
-        ctx.moveTo(rx, cy);
-        ctx.lineTo(cx + sw * 0.72, wy);
-        ctx.lineTo(cx + sw * 0.04, wy);
-        ctx.stroke();
+
+        const thY = thumbSide * pW * 0.85;
+        drawAnatomicalLimb(
+          ctx,
+          pLen * 0.22, thY,
+          pLen * 0.72, thY + thumbSide * handScale * 0.56,
+          handScale * 0.13, handScale * 0.10
+        );
+
+        const fingerOffsets = [-0.68, -0.23, 0.23, 0.66];
+        const fingerLengths = [0.68, 0.82, 0.78, 0.60];
+        fingerOffsets.forEach((fOff, i) => {
+          const fy = fOff * pW * 0.92;
+          const fxEnd = pLen + fingerLengths[i] * handScale;
+          const fyEnd = fy + fOff * handScale * 0.14;
+          drawAnatomicalLimb(ctx, pLen * 0.86, fy, fxEnd, fyEnd, handScale * 0.105, handScale * 0.08);
+        });
       }
       ctx.restore();
     }
 
-    function drawScienceSkeleton(ctx, w, h, pts) {
+    // Helper: Draw animated directional guidance arrow
+    function drawGuideArrow(ctx, x1, y1, x2, y2, cpx, cpy, color, headSize = 14) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = Math.max(4, headSize * 0.32);
+      ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(2, 6, 23, 0.75)';
+      ctx.shadowBlur = 8;
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      let endAng;
+      if (cpx !== null && cpy !== null) {
+        ctx.quadraticCurveTo(cpx, cpy, x2, y2);
+        endAng = Math.atan2(y2 - cpy, x2 - cpx);
+      } else {
+        ctx.lineTo(x2, y2);
+        endAng = Math.atan2(y2 - y1, x2 - x1);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - headSize * Math.cos(endAng - 0.52), y2 - headSize * Math.sin(endAng - 0.52));
+      ctx.lineTo(x2 - headSize * Math.cos(endAng + 0.52), y2 - headSize * Math.sin(endAng + 0.52));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Full Translucent Realistic Human Model Overlay directly on top of the user
+    function drawGhostGuide(ctx, w, h, vp, exId, side, poseKey, matched, hasFault, now) {
+      if (!state.showGhostGuide) return;
+
+      const cx = vp.dx + state.anchorCx * vp.dw;
+      const cy = vp.dy + state.anchorCy * vp.dh;
+      const rawSw = state.anchorSw * vp.dw;
+      const sw = Math.max(125, Math.min(Math.min(w * 0.54, h * 0.42), rawSw));
+
+      const pulse = 0.5 + 0.5 * Math.sin((now || performance.now()) / 380);
+      const dir = side === 'left' ? -1 : 1;
+
+      const strokeColor = matched
+        ? 'rgba(52, 211, 153, 0.96)'
+        : (hasFault ? 'rgba(251, 191, 36, 0.96)' : 'rgba(56, 189, 248, 0.92)');
+      const fillColor = matched
+        ? 'rgba(16, 185, 129, 0.24)'
+        : (hasFault ? 'rgba(245, 158, 11, 0.22)' : 'rgba(14, 165, 233, 0.20)');
+      const innerDetailColor = matched
+        ? 'rgba(167, 243, 208, 0.72)'
+        : (hasFault ? 'rgba(254, 240, 138, 0.72)' : 'rgba(186, 230, 253, 0.68)');
+      const arrowColor = matched ? '#34d399' : '#fbbf24';
+
+      const armR1 = sw * 0.115;
+      const armR2 = sw * 0.09;
+      const wristR = sw * 0.068;
+      const handScale = sw * 0.15;
+
+      let torsoTiltRad = 0;
+      let headTiltRad = 0;
+      let lSh = { x: -0.50 * sw, y: 0 };
+      let rSh = { x: 0.50 * sw, y: 0 };
+      let lEl = { x: -0.64 * sw, y: 0.58 * sw };
+      let lWr = { x: -0.68 * sw, y: 1.06 * sw };
+      let rEl = { x: 0.64 * sw, y: 0.58 * sw };
+      let rWr = { x: 0.68 * sw, y: 1.06 * sw };
+      let lHandStyle = 'open', rHandStyle = 'open';
+      let lHandAng = null, rHandAng = null;
+      let muscleGlow = null;
+      let guideArrows = [];
+
+      if (exId === 'neck') {
+        if (poseKey === 'tilt' || poseKey === 'hold') {
+          headTiltRad = 0.44 * dir;
+          if (dir === 1) {
+            lSh.y = 0.06 * sw;
+            lEl.y += 0.06 * sw;
+            lWr.y += 0.06 * sw;
+            muscleGlow = { x: -0.18 * sw, y: -0.18 * sw, rx: 0.16 * sw, ry: 0.10 * sw, rot: -0.45 };
+            guideArrows.push({ x1: 0.04 * sw, y1: -1.06 * sw, x2: 0.48 * sw, y2: -0.78 * sw, cpx: 0.34 * sw, cpy: -1.06 * sw });
+            guideArrows.push({ x1: -0.56 * sw, y1: -0.12 * sw, x2: -0.56 * sw, y2: 0.22 * sw, cpx: null, cpy: null });
+          } else {
+            rSh.y = 0.06 * sw;
+            rEl.y += 0.06 * sw;
+            rWr.y += 0.06 * sw;
+            muscleGlow = { x: 0.18 * sw, y: -0.18 * sw, rx: 0.16 * sw, ry: 0.10 * sw, rot: 0.45 };
+            guideArrows.push({ x1: -0.04 * sw, y1: -1.06 * sw, x2: -0.48 * sw, y2: -0.78 * sw, cpx: -0.34 * sw, cpy: -1.06 * sw });
+            guideArrows.push({ x1: 0.56 * sw, y1: -0.12 * sw, x2: 0.56 * sw, y2: 0.22 * sw, cpx: null, cpy: null });
+          }
+        }
+      } else if (exId === 'shoulders') {
+        if (poseKey === 'lift') {
+          if (dir === 1) {
+            rEl = { x: 0.42 * sw, y: 0.22 * sw };
+            rWr = { x: 0.08 * sw, y: 0.18 * sw };
+          } else {
+            lEl = { x: -0.42 * sw, y: 0.22 * sw };
+            lWr = { x: -0.08 * sw, y: 0.18 * sw };
+          }
+        } else if (poseKey === 'cross' || poseKey === 'hold') {
+          if (dir === 1) {
+            rEl = { x: -0.04 * sw, y: 0.16 * sw };
+            rWr = { x: -0.54 * sw, y: 0.14 * sw };
+            lEl = { x: -0.44 * sw, y: 0.56 * sw };
+            lWr = { x: -0.12 * sw, y: 0.22 * sw };
+            muscleGlow = { x: 0.48 * sw, y: 0.04 * sw, rx: 0.18 * sw, ry: 0.16 * sw, rot: 0 };
+            guideArrows.push({ x1: 0.28 * sw, y1: 0.34 * sw, x2: -0.34 * sw, y2: 0.34 * sw, cpx: null, cpy: null });
+          } else {
+            lEl = { x: 0.04 * sw, y: 0.16 * sw };
+            lWr = { x: 0.54 * sw, y: 0.14 * sw };
+            rEl = { x: 0.44 * sw, y: 0.56 * sw };
+            rWr = { x: 0.12 * sw, y: 0.22 * sw };
+            muscleGlow = { x: -0.48 * sw, y: 0.04 * sw, rx: 0.18 * sw, ry: 0.16 * sw, rot: 0 };
+            guideArrows.push({ x1: -0.28 * sw, y1: 0.34 * sw, x2: 0.34 * sw, y2: 0.34 * sw, cpx: null, cpy: null });
+          }
+        }
+      } else if (exId === 'chest') {
+        if (poseKey === 'wpose' || poseKey === 'hold') {
+          lEl = { x: -1.00 * sw, y: 0.26 * sw };
+          lWr = { x: -1.12 * sw, y: -0.36 * sw };
+          rEl = { x: 1.00 * sw, y: 0.26 * sw };
+          rWr = { x: 1.12 * sw, y: -0.36 * sw };
+          muscleGlow = { x: 0, y: 0.14 * sw, rx: 0.42 * sw, ry: 0.18 * sw, rot: 0 };
+          guideArrows.push({ x1: -0.78 * sw, y1: 0.46 * sw, x2: -1.16 * sw, y2: 0.46 * sw, cpx: null, cpy: null });
+          guideArrows.push({ x1: 0.78 * sw, y1: 0.46 * sw, x2: 1.16 * sw, y2: 0.46 * sw, cpx: null, cpy: null });
+        }
+      } else if (exId === 'upperback') {
+        if (poseKey === 'raise') {
+          if (dir === 1) {
+            lEl = { x: -0.50 * sw, y: -0.58 * sw };
+            lWr = { x: -0.34 * sw, y: -1.12 * sw };
+          } else {
+            rEl = { x: 0.50 * sw, y: -0.58 * sw };
+            rWr = { x: 0.34 * sw, y: -1.12 * sw };
+          }
+        } else if (poseKey === 'bend' || poseKey === 'hold') {
+          torsoTiltRad = 0.26 * dir;
+          if (dir === 1) {
+            lEl = { x: -0.38 * sw, y: -0.62 * sw };
+            lWr = { x: 0.20 * sw, y: -1.04 * sw };
+            rEl = { x: 0.62 * sw, y: 0.56 * sw };
+            rWr = { x: 0.56 * sw, y: 1.04 * sw };
+            muscleGlow = { x: -0.40 * sw, y: 0.52 * sw, rx: 0.15 * sw, ry: 0.36 * sw, rot: 0.1 };
+            guideArrows.push({ x1: -0.06 * sw, y1: -1.20 * sw, x2: 0.56 * sw, y2: -0.82 * sw, cpx: 0.36 * sw, cpy: -1.18 * sw });
+          } else {
+            rEl = { x: 0.38 * sw, y: -0.62 * sw };
+            rWr = { x: -0.20 * sw, y: -1.04 * sw };
+            lEl = { x: -0.62 * sw, y: 0.56 * sw };
+            lWr = { x: -0.56 * sw, y: 1.04 * sw };
+            muscleGlow = { x: 0.40 * sw, y: 0.52 * sw, rx: 0.15 * sw, ry: 0.36 * sw, rot: -0.1 };
+            guideArrows.push({ x1: 0.06 * sw, y1: -1.20 * sw, x2: -0.56 * sw, y2: -0.82 * sw, cpx: -0.36 * sw, cpy: -1.18 * sw });
+          }
+        }
+      } else if (exId === 'wrists') {
+        if (poseKey === 'prayer') {
+          lEl = { x: -0.62 * sw, y: 0.50 * sw };
+          lWr = { x: -0.04 * sw, y: 0.24 * sw };
+          rEl = { x: 0.62 * sw, y: 0.50 * sw };
+          rWr = { x: 0.04 * sw, y: 0.24 * sw };
+          lHandStyle = 'prayer'; rHandStyle = 'prayer';
+          lHandAng = -Math.PI / 2; rHandAng = -Math.PI / 2;
+        } else if (poseKey === 'press' || poseKey === 'hold') {
+          lEl = { x: -0.82 * sw, y: 0.56 * sw };
+          lWr = { x: -0.04 * sw, y: 0.56 * sw };
+          rEl = { x: 0.82 * sw, y: 0.56 * sw };
+          rWr = { x: 0.04 * sw, y: 0.56 * sw };
+          lHandStyle = 'prayer'; rHandStyle = 'prayer';
+          lHandAng = -Math.PI / 2; rHandAng = -Math.PI / 2;
+          muscleGlow = { x: 0, y: 0.56 * sw, rx: 0.32 * sw, ry: 0.13 * sw, rot: 0 };
+          guideArrows.push({ x1: 0, y1: 0.16 * sw, x2: 0, y2: 0.46 * sw, cpx: null, cpy: null });
+        }
+      }
+
+      ctx.save();
+      const pivotY = cy + 0.92 * sw;
+      ctx.translate(cx, pivotY);
+      ctx.rotate(torsoTiltRad);
+      ctx.translate(0, -0.92 * sw);
+
+      ctx.strokeStyle = strokeColor;
+      ctx.fillStyle = fillColor;
+      ctx.lineWidth = Math.max(2.6, sw * 0.022);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = 'rgba(2, 6, 23, 0.72)';
+      ctx.shadowBlur = 10;
+
+      // 1. Realistic Upper Torso Silhouette
+      ctx.beginPath();
+      ctx.moveTo(-0.18 * sw, -0.15 * sw);
+      ctx.quadraticCurveTo(-0.44 * sw, -0.10 * sw, lSh.x - 0.06 * sw, lSh.y + 0.08 * sw);
+      ctx.quadraticCurveTo(-0.52 * sw, 0.52 * sw, -0.43 * sw, 1.06 * sw);
+      ctx.lineTo(0.43 * sw, 1.06 * sw);
+      ctx.quadraticCurveTo(0.52 * sw, 0.52 * sw, rSh.x + 0.06 * sw, rSh.y + 0.08 * sw);
+      ctx.quadraticCurveTo(0.44 * sw, -0.10 * sw, 0.18 * sw, -0.15 * sw);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Collarbone & centerline guide
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = innerDetailColor;
+      ctx.lineWidth = Math.max(1.5, sw * 0.012);
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(0, -0.06 * sw);
+      ctx.lineTo(0, 0.92 * sw);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(-0.32 * sw, 0.02 * sw);
+      ctx.quadraticCurveTo(0, 0.10 * sw, 0.32 * sw, 0.02 * sw);
+      ctx.stroke();
+      ctx.restore();
+
+      // 2. Pulsing Target Muscle Glow
+      if (muscleGlow) {
+        ctx.save();
+        ctx.shadowBlur = 18;
+        ctx.shadowColor = 'rgba(239, 68, 68, 0.65)';
+        ctx.fillStyle = `rgba(248, 113, 113, ${(0.28 + 0.22 * pulse).toFixed(2)})`;
+        ctx.translate(muscleGlow.x, muscleGlow.y);
+        ctx.rotate(muscleGlow.rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, muscleGlow.rx, muscleGlow.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 3. Neck + Realistic Head
+      ctx.save();
+      ctx.translate(0, -0.14 * sw);
+      ctx.rotate(headTiltRad);
+
+      drawRoundedRectPath(ctx, -0.14 * sw, -0.26 * sw, 0.28 * sw, 0.32 * sw, 0.08 * sw);
+      ctx.fill();
+      ctx.stroke();
+
+      const headCy = -0.52 * sw;
+      const headRx = 0.24 * sw;
+      const headRy = 0.30 * sw;
+
+      ctx.beginPath();
+      ctx.ellipse(-headRx * 1.02, headCy + 0.02 * sw, 0.048 * sw, 0.085 * sw, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(headRx * 1.02, headCy + 0.02 * sw, 0.048 * sw, 0.085 * sw, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(0, headCy, headRx, headRy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.save();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = innerDetailColor;
+      ctx.fillStyle = innerDetailColor;
+      ctx.lineWidth = Math.max(1.5, sw * 0.012);
+      ctx.beginPath();
+      ctx.arc(0, headCy - 0.04 * sw, headRx * 0.86, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-0.085 * sw, headCy - 0.02 * sw, Math.max(2.2, sw * 0.018), 0, Math.PI * 2);
+      ctx.arc(0.085 * sw, headCy - 0.02 * sw, Math.max(2.2, sw * 0.018), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, headCy - 0.02 * sw);
+      ctx.lineTo(0, headCy + 0.08 * sw);
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+
+      // 4. Anatomical Arms, Elbows & Hands
+      const drawArmChain = (sh, el, wr, thumbSide, handStyle, forcedHandAng) => {
+        drawAnatomicalLimb(ctx, sh.x, sh.y, el.x, el.y, armR1, armR2);
+        drawAnatomicalLimb(ctx, el.x, el.y, wr.x, wr.y, armR2 * 0.95, wristR);
+
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = innerDetailColor;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(el.x, el.y, armR2 * 0.55, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        const ang = forcedHandAng !== null ? forcedHandAng : Math.atan2(wr.y - el.y, wr.x - el.x);
+        drawHumanHand(ctx, wr.x, wr.y, ang, handScale, thumbSide, handStyle);
+      };
+
+      if (lHandStyle === 'prayer') {
+        drawAnatomicalLimb(ctx, lSh.x, lSh.y, lEl.x, lEl.y, armR1, armR2);
+        drawAnatomicalLimb(ctx, lEl.x, lEl.y, lWr.x, lWr.y, armR2 * 0.95, wristR);
+        drawAnatomicalLimb(ctx, rSh.x, rSh.y, rEl.x, rEl.y, armR1, armR2);
+        drawAnatomicalLimb(ctx, rEl.x, rEl.y, rWr.x, rWr.y, armR2 * 0.95, wristR);
+        drawHumanHand(ctx, 0, (lWr.y + rWr.y) / 2, -Math.PI / 2, handScale * 1.15, 1, 'prayer');
+      } else {
+        drawArmChain(lSh, lEl, lWr, 1, lHandStyle, lHandAng);
+        drawArmChain(rSh, rEl, rWr, -1, rHandStyle, rHandAng);
+      }
+
+      // 5. Animated Directional Guidance Arrows
+      const shift = pulse * sw * 0.04;
+      guideArrows.forEach(a => {
+        const dxA = a.x2 - a.x1;
+        const dyA = a.y2 - a.y1;
+        const lenA = Math.hypot(dxA, dyA) || 1;
+        const ox = (dxA / lenA) * shift;
+        const oy = (dyA / lenA) * shift;
+        drawGuideArrow(
+          ctx,
+          a.x1 + ox * 0.3, a.y1 + oy * 0.3,
+          a.x2 + ox, a.y2 + oy,
+          a.cpx !== null ? a.cpx + ox * 0.5 : null,
+          a.cpy !== null ? a.cpy + oy * 0.5 : null,
+          arrowColor,
+          Math.max(12, sw * 0.085)
+        );
+      });
+
+      ctx.restore();
+    }
+
+    function drawScienceSkeleton(ctx, vp, pts) {
       const pairs = [
         [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
         [11, 23], [12, 24], [23, 24]
       ];
+      const mx = (x) => vp.dx + x * vp.dw;
+      const my = (y) => vp.dy + y * vp.dh;
+
       ctx.save();
       ctx.strokeStyle = '#2dd4bf';
       ctx.lineWidth = 3.5;
       pairs.forEach(([a, b]) => {
         if (pts[a] && pts[b] && pts[a].v > 0.35 && pts[b].v > 0.35) {
           ctx.beginPath();
-          ctx.moveTo(pts[a].x * w, pts[a].y * h);
-          ctx.lineTo(pts[b].x * w, pts[b].y * h);
+          ctx.moveTo(mx(pts[a].x), my(pts[a].y));
+          ctx.lineTo(mx(pts[b].x), my(pts[b].y));
           ctx.stroke();
         }
       });
@@ -2806,7 +3140,7 @@
         const p = pts[idx];
         if (p && p.v > 0.35) {
           ctx.beginPath();
-          ctx.arc(p.x * w, p.y * h, 6, 0, Math.PI * 2);
+          ctx.arc(mx(p.x), my(p.y), 6, 0, Math.PI * 2);
           ctx.fillStyle = idx === 0 ? '#facc15' : '#ffffff';
           ctx.fill();
           ctx.lineWidth = 2;
@@ -2828,12 +3162,13 @@
       const round = ex.rounds[state.currentRoundIndex];
       const step = round.steps[state.currentStepIndex];
 
-      // 1. Background / Mirrored Camera Feed
+      // 1. Background / Mirrored Camera Feed + Viewport Mapping for Pixel-Accurate Overlay
       ctx.clearRect(0, 0, w, h);
+      let vp = { dx: 0, dy: 0, dw: w, dh: h };
+
       if (state.mode === 'camera' && state.cameraRunning) {
         const video = document.getElementById('webcam-video');
         if (video && video.readyState >= 2) {
-          // Cover crop while preserving aspect ratio
           const vw = video.videoWidth || 640;
           const vh = video.videoHeight || 480;
           const scale = Math.max(w / vw, h / vh);
@@ -2841,11 +3176,12 @@
           const dh = vh * scale;
           const dx = (w - dw) / 2;
           const dy = (h - dh) / 2;
+          vp = { dx, dy, dw, dh };
 
           ctx.save();
           ctx.translate(w, 0);
           ctx.scale(-1, 1);
-          ctx.drawImage(video, -dx - dw + w, dy, dw, dh);
+          ctx.drawImage(video, dx, dy, dw, dh);
           ctx.restore();
 
           // Dispatch MediaPipe Pose async
@@ -2885,10 +3221,10 @@
         state.framingOk = false;
       }
 
-      // 3. Draw Translucent Ghost Guide & Optional Science Skeleton
-      drawGhostGuide(ctx, w, h, ex.id, round.side, step.poseKey, evalRes.matched, !!evalRes.correction);
+      // 3. Draw Realistic Translucent Human Model Overlay & Optional Science Skeleton
+      drawGhostGuide(ctx, w, h, vp, ex.id, round.side, step.poseKey, evalRes.matched, !!evalRes.correction, now);
       if (pts && (state.scienceMode || state.mode === 'sim')) {
-        drawScienceSkeleton(ctx, w, h, pts);
+        drawScienceSkeleton(ctx, vp, pts);
       }
 
       // 4. Framing Overlay Toggle
@@ -3497,6 +3833,18 @@
       });
       document.getElementById('btn-hud-toggle-flex').addEventListener('click', () => {
         setFlexMode(state.flexMode === 'standard' ? 'stiff' : 'standard');
+      });
+      document.getElementById('btn-toggle-ghost').addEventListener('click', () => {
+        state.showGhostGuide = !state.showGhostGuide;
+        const btn = document.getElementById('btn-toggle-ghost');
+        const lbl = document.getElementById('ghost-label-text');
+        if (state.showGhostGuide) {
+          lbl.textContent = 'โมเดลเปิด';
+          btn.className = 'inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-teal-500/90 hover:bg-teal-400 text-slate-950 border border-teal-200 backdrop-blur-md transition cursor-pointer';
+        } else {
+          lbl.textContent = 'ปิดโมเดล';
+          btn.className = 'inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900/85 hover:bg-slate-800 text-slate-300 border border-white/25 backdrop-blur-md transition cursor-pointer';
+        }
       });
       document.getElementById('btn-toggle-science').addEventListener('click', () => {
         state.scienceMode = !state.scienceMode;
