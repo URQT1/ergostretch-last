@@ -1,0 +1,3720 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ErgoStretch — ระบบช่วยคลายกล้ามเนื้อและตรวจจับท่าทางอัจฉริยะ</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Prompt, Sarabun, JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Prompt:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Tone.js for Synthesized Clinical Audio Cues -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <!-- MediaPipe Pose CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            heading: ['"Prompt"', 'sans-serif'],
+            sans: ['"Sarabun"', '"Prompt"', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      font-family: 'Sarabun', 'Prompt', sans-serif;
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    h1, h2, h3, h4, .font-heading {
+      font-family: 'Prompt', sans-serif;
+    }
+    /* Fullscreen zero-scroll camera viewport */
+    .h-dvh-full {
+      height: 100vh;
+      height: 100dvh;
+    }
+    @keyframes hotspot-pulse {
+      0%, 100% { transform: scale(1); opacity: 0.75; }
+      50% { transform: scale(1.48); opacity: 0.12; }
+    }
+    .hotspot-ring {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: hotspot-pulse 2.2s infinite ease-in-out;
+    }
+    @keyframes check-pop {
+      0% { transform: scale(0.65); opacity: 0; }
+      65% { transform: scale(1.08); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-check-pop {
+      animation: check-pop 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    input[type="range"].sci-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 8px;
+      border-radius: 9999px;
+      background: #334155;
+      outline: none;
+    }
+    input[type="range"].sci-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #14b8a6;
+      border: 3px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-teal-100 selection:text-teal-900">
+
+  <!-- ==================== PERSISTENT HIDDEN VIDEO ELEMENT ==================== -->
+  <!-- Kept outside stages so MediaStream never drops when switching views -->
+  <video id="webcam-video" class="hidden" playsinline muted autoplay></video>
+
+  <!-- ==================== ADMIN MODE BANNER (Visible only when unlocked) ==================== -->
+  <div id="admin-mode-banner" class="hidden bg-slate-900 text-white border-b border-teal-500/40 px-3 sm:px-6 py-2 z-35">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-md bg-teal-500 text-slate-950 font-bold">ADMIN MODE</span>
+        <span class="text-slate-300 hidden sm:inline">โหมดผู้ดูแลระบบสำหรับนักวิจัยและกรรมการ</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btn-open-admin-panel" type="button" class="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-semibold transition cursor-pointer">
+          ⚙ เปิดแผงผู้ดูแลระบบ
+        </button>
+        <button id="btn-exit-admin" type="button" class="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 font-semibold transition cursor-pointer">
+          ออกจากโหมดผู้ดูแล
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOP NAVIGATION BAR ==================== -->
+  <header id="main-header" class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+      <!-- Brand -->
+      <div class="flex items-center gap-2.5 min-w-0 cursor-pointer" onclick="handleBrandClick()">
+        <!-- วางไฟล์ตราสัญลักษณ์โรงเรียนชื่อ logo.png ไว้โฟลเดอร์เดียวกับ index.html (หากไม่พบไฟล์จะแสดงตรา SVG สำรองอัตโนมัติ) -->
+        <div class="w-10 h-10 sm:w-11 sm:h-11 shrink-0 flex items-center justify-center rounded-lg bg-white overflow-hidden">
+          <img
+            id="brand-logo-img"
+            src="logo.png"
+            alt="ตราสัญลักษณ์โรงเรียนช้างกลางประชานุกูล"
+            class="w-full h-full object-contain"
+            onerror="this.classList.add('hidden'); document.getElementById('brand-logo-svg').classList.remove('hidden');"
+          />
+          <svg
+            id="brand-logo-svg"
+            viewBox="0 0 120 120"
+            class="hidden w-full h-full"
+            aria-label="ตราสัญลักษณ์โรงเรียนช้างกลางประชานุกูล"
+          >
+            <!-- รัศมีสีเหลืองทองด้านบน -->
+            <g fill="#facc15" stroke="#f59e0b" stroke-width="0.6">
+              <polygon points="60,26 57,6 63,6" />
+              <polygon points="56,28 45,9 51,7" />
+              <polygon points="64,28 69,7 75,9" />
+              <polygon points="52,32 34,16 39,12" />
+              <polygon points="68,32 81,12 86,16" />
+              <polygon points="49,38 26,27 30,22" />
+              <polygon points="71,38 90,22 94,27" />
+              <polygon points="48,45 24,41 26,35" />
+              <polygon points="72,45 94,35 96,41" />
+              <polygon points="48,52 28,54 27,48" />
+              <polygon points="72,52 93,48 92,54" />
+            </g>
+            <!-- ยอดเจดีย์สีม่วง -->
+            <g fill="#6b21a8">
+              <polygon points="60,15 55.5,43 64.5,43" />
+              <rect x="51.5" y="42" width="17" height="3.5" rx="1" />
+              <rect x="48.5" y="46" width="23" height="3.5" rx="1" />
+              <path d="M 44 54 L 46.5 49.5 L 73.5 49.5 L 76 54 Z" />
+            </g>
+            <!-- วงกลมตราโรงเรียน -->
+            <circle cx="60" cy="77" r="27" fill="#ffffff" stroke="#6b21a8" stroke-width="3.2" />
+            <circle cx="60" cy="77" r="18.5" fill="#ffffff" stroke="#6b21a8" stroke-width="1.3" />
+            <!-- ช้างและหนังสือ ช.ป. ตรงกลาง -->
+            <g fill="#6b21a8">
+              <!-- ตัวช้างอย่างย่อ -->
+              <ellipse cx="60.5" cy="68.5" rx="6.2" ry="4" />
+              <circle cx="54.2" cy="67.5" r="2.7" />
+              <path d="M 52 68.5 Q 50 71.5 52.2 72.8" fill="none" stroke="#6b21a8" stroke-width="1.4" stroke-linecap="round" />
+              <rect x="55.5" y="71" width="1.8" height="3.6" rx="0.6" />
+              <rect x="58.5" y="71.2" width="1.8" height="3.4" rx="0.6" />
+              <rect x="62" y="71.2" width="1.8" height="3.4" rx="0.6" />
+              <rect x="64.5" y="71" width="1.8" height="3.6" rx="0.6" />
+              <!-- หนังสือเปิด -->
+              <path d="M 46.5 76.5 Q 53.5 74.5 60 77 Q 66.5 74.5 73.5 76.5 L 72.5 87.5 Q 66 85.8 60 88 Q 54 85.8 47.5 87.5 Z" fill="#6b21a8" />
+              <text x="60" y="84.2" text-anchor="middle" fill="#ffffff" font-size="7.5" font-weight="700" font-family="Prompt, Sarabun, sans-serif">ช.ป.</text>
+            </g>
+            <!-- ริบบิ้นสีม่วงด้านล่าง -->
+            <path d="M 16 81 L 26 83 L 22 92 L 32 95 C 42 108, 78 108, 88 95 L 98 92 L 94 83 L 104 81 L 96 97 C 82 115, 38 115, 24 97 Z" fill="#6b21a8" stroke="#ffffff" stroke-width="0.8" />
+            <path d="M 28 91 C 42 107, 78 107, 92 91 L 94 98 C 78 114, 42 114, 26 98 Z" fill="#6b21a8" />
+            <path d="M 34 99 Q 60 111 86 99" fill="none" stroke="#e9d5ff" stroke-width="1.3" stroke-dasharray="2.5 1.8" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-none truncate">ErgoStretch</h1>
+        </div>
+      </div>
+
+      <!-- Right Controls (Clean User View) -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Clickable Participant Switch Button -->
+        <button id="header-pid-chip" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 hover:border-sky-300 text-xs font-semibold text-sky-900 transition cursor-pointer" title="แตะเพื่อเปลี่ยนผู้ทดสอบ (เริ่มแบบคัดกรองความเสี่ยงใหม่)">
+          <span>👤</span>
+          <span id="header-pid-badge" class="font-bold max-w-[120px] sm:max-w-[180px] truncate">P01</span>
+          <span class="text-sky-600 text-[11px] font-bold">⇄</span>
+        </button>
+
+        <!-- Persistent Camera Status Pill -->
+        <button id="header-camera-pill" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition cursor-pointer" title="สถานะสิทธิ์การใช้งานกล้อง">
+          <span id="header-cam-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="header-cam-text" class="hidden sm:inline">เปิดสิทธิ์กล้อง</span>
+          <span id="header-cam-text-sm" class="sm:hidden">กล้อง</span>
+        </button>
+
+        <!-- Subtle Admin Mode Entry Button -->
+        <button id="btn-open-admin-pin" type="button" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition cursor-pointer" title="เข้าสู่โหมดผู้ดูแลระบบ (นักวิจัย/กรรมการ)">
+          <span>🔐</span>
+          <span class="hidden sm:inline">ผู้ดูแล</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN CONTENT ==================== -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7">
+
+    <!-- ================================================================ -->
+    <!-- STAGE 0: FIRST-STEP CAMERA PERMISSION GATE -->
+    <!-- ================================================================ -->
+    <section id="stage-camera-gate" class="max-w-xl mx-auto">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="bg-gradient-to-r from-slate-900 to-sky-950 text-white px-6 py-6 text-center">
+          <div class="w-16 h-16 rounded-2xl bg-teal-500/20 border border-teal-400/40 mx-auto flex items-center justify-center mb-3.5 shadow-inner">
+            <svg class="w-9 h-9 text-teal-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-bold">อนุญาตการเข้าถึงกล้องก่อนเริ่มต้นใช้งาน</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
+            ErgoStretch ใช้กล้องหน้าในการตรวจจับท่าทางและจับเวลาค้างท่าอัตโนมัติ การขอสิทธิ์ตั้งแต่แรกจะช่วยให้ใช้งานได้ต่อเนื่องไม่สะดุด
+          </p>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <div class="grid grid-cols-1 gap-3 text-xs text-slate-600">
+            <div class="p-3.5 rounded-xl bg-teal-50/70 border border-teal-100 flex items-start gap-2.5">
+              <span class="text-base shrink-0">🔒</span>
+              <div>
+                <div class="font-bold text-teal-950">ความเป็นส่วนตัว 100%</div>
+                <p class="mt-0.5 text-teal-900/80">ประมวลผลบนอุปกรณ์ของคุณทันที ไม่มีการบันทึกหรือส่งภาพวิดีโอออกนอกเครื่อง</p>
+              </div>
+            </div>
+          </div>
+
+          <div id="gate-cam-error" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs leading-relaxed"></div>
+
+          <div class="pt-1">
+            <button id="btn-gate-grant-cam" type="button" class="w-full py-3.5 px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm sm:text-base shadow-md transition cursor-pointer flex items-center justify-center gap-2">
+              <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span id="btn-gate-grant-text">อนุญาตเปิดกล้องเพื่อเริ่มต้น</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 1: ONE-TIME SAFETY TRIAGE & PARTICIPANT SETUP -->
+    <!-- ================================================================ -->
+    <section id="stage-triage" class="hidden max-w-2xl mx-auto">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <!-- Clinical Header Banner -->
+        <div class="bg-gradient-to-r from-slate-900 to-teal-950 text-white px-5 sm:px-6 py-5 flex items-start gap-4">
+          <div class="w-11 h-11 rounded-xl bg-teal-500/20 border border-teal-400/30 flex items-center justify-center shrink-0 mt-0.5">
+            <svg class="w-6 h-6 text-teal-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+            </svg>
+          </div>
+          <div>
+            <span class="inline-block text-[11px] font-semibold uppercase tracking-wider text-teal-300 mb-1">Safety Triage &amp; Participant Setup (ทำครั้งเดียวก่อนเข้าแอป)</span>
+            <h2 class="text-lg sm:text-xl font-bold">กรอกชื่อ - สกุล ผู้ทดสอบและคัดกรองความปลอดภัย</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
+              กรอกชื่อ - สกุล ผู้ทดสอบเพียงครั้งเดียว พร้อมตอบแบบคัดกรองสัญญาณอันตราย 4 ข้อเพื่อความปลอดภัยก่อนเริ่มคลายกล้ามเนื้อ
+            </p>
+          </div>
+        </div>
+
+        <!-- One-time Participant Full Name Input -->
+        <div class="px-5 sm:px-6 pt-5 pb-1">
+          <div class="p-4 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+            <label for="triage-pid-input" class="block text-xs sm:text-sm font-bold text-teal-950">
+              ชื่อ - สกุล ผู้ทดสอบ <span class="text-rose-600">*</span>
+            </label>
+            <input id="triage-pid-input" type="text" placeholder="เช่น นายสมชาย ใจดี" maxlength="60"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-teal-300 focus:border-teal-600 focus:ring-2 focus:ring-teal-200 outline-none text-sm font-semibold text-slate-900" />
+            <p class="text-[11px] text-teal-800/80">ระบบจะจดจำชื่อ - สกุลนี้ไว้ให้ตลอดการใช้งาน ไม่ต้องกรอกซ้ำในรอบถัดไป</p>
+          </div>
+        </div>
+
+        <!-- 4 Clinical Questions -->
+        <div id="triage-questions-list" class="p-5 sm:p-6 space-y-3.5"></div>
+
+        <!-- Inline Validation Message -->
+        <div id="triage-incomplete-msg" class="hidden mx-5 sm:mx-6 mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
+          <svg class="w-5 h-5 shrink-0 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <span id="triage-incomplete-text">กรุณากรอกชื่อ - สกุล ผู้ทดสอบและตอบคำถามคัดกรองความปลอดภัยให้ครบทั้ง 4 ข้อ</span>
+        </div>
+
+        <!-- Footer -->
+        <div class="px-5 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <p class="text-xs text-slate-500">อ้างอิงเกณฑ์ข้อห้ามการยืดกล้ามเนื้อ: Kisner, Colby &amp; Borstad (2017)</p>
+          <button id="btn-submit-triage" type="button" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-semibold text-sm shadow-sm transition cursor-pointer">
+            ยืนยันและเข้าสู่แอป
+          </button>
+        </div>
+      </div>
+
+      <!-- Red Flag Lockout Warning -->
+      <div id="triage-lockout-card" class="hidden mt-5 bg-white rounded-2xl border-2 border-rose-300 shadow-sm overflow-hidden">
+        <div class="bg-rose-600 text-white px-6 py-4 flex items-center gap-3">
+          <svg class="w-7 h-7 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <div>
+            <h3 class="text-base sm:text-lg font-bold">ระบบระงับการยืดกล้ามเนื้อเพื่อความปลอดภัย</h3>
+            <p class="text-xs sm:text-sm text-rose-100">ตรวจพบสัญญาณเตือน (Clinical Red Flags) ที่ห้ามยืดกล้ามเนื้อด้วยตนเอง</p>
+          </div>
+        </div>
+        <div class="p-6 space-y-4">
+          <div id="lockout-reasons" class="p-4 rounded-xl bg-rose-50 border border-rose-100 text-sm text-rose-900 space-y-1.5"></div>
+          <div class="text-sm text-slate-700 space-y-2 leading-relaxed">
+            <p><strong>เหตุผลทางคลินิก (Kisner, Colby &amp; Borstad, 2017):</strong> อาการข้างต้นอาจบ่งชี้ภาวะกดทับรากประสาท ความไม่มั่นคงของข้อต่อกระดูกสันหลัง การอักเสบติดเชื้อเฉียบพลัน หรือภาวะหลอดเลือดบริเวณต้นคอ การยืดกล้ามเนื้อโดยไม่ผ่านการตรวจวินิจฉัยอาจทำให้อาการรุนแรงขึ้นได้</p>
+            <p><strong>คำแนะนำ:</strong> งดการยืดกล้ามเนื้อด้วยตนเองและเข้ารับการตรวจประเมินจากแพทย์หรือนักกายภาพบำบัด</p>
+          </div>
+          <div class="pt-2 flex justify-end">
+            <button id="btn-reset-triage" type="button" class="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition cursor-pointer">
+              ทำแบบคัดกรองใหม่อีกครั้ง
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 2: HOME SCREEN — 5 TARGET ZONES (UPPER CROSSED SYNDROME) -->
+    <!-- ================================================================ -->
+    <section id="stage-zones" class="hidden space-y-5">
+      <!-- Quick Camera Enable Banner (Hidden once camera is active) -->
+      <div id="zones-camera-banner" class="bg-gradient-to-r from-slate-900 to-sky-950 text-white rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+        <div class="flex items-start sm:items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-teal-500/20 border border-teal-400/40 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5 text-teal-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div>
+            <div class="text-sm font-bold font-heading">เตรียมสิทธิ์กล้องล่วงหน้าเพื่อเริ่มฝึกได้ทันที</div>
+            <p id="zones-cam-error" class="text-xs text-slate-300 mt-0.5">
+              กดอนุญาตกล้องครั้งเดียวที่นี่ จะไม่เด้งขอสิทธิ์ซ้ำเมื่อเข้าหน้าฝึกท่า (หรือเลือกใช้โหมดจำลองเซ็นเซอร์ได้ทุกเมื่อ)
+            </p>
+          </div>
+        </div>
+        <button id="btn-zones-grant-cam" type="button" class="px-4 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-heading font-bold text-xs sm:text-sm transition cursor-pointer shrink-0">
+          เปิดสิทธิ์กล้องตอนนี้
+        </button>
+      </div>
+
+      <!-- Heading -->
+      <div class="max-w-lg mx-auto text-center sm:text-left">
+        <div class="flex items-center justify-center sm:justify-start gap-2 flex-wrap mb-1">
+          <span class="inline-block text-xs font-semibold uppercase tracking-wider text-teal-700">ขั้นตอนที่ 1 • เลือกจุดที่ต้องการคลายกล้ามเนื้อ</span>
+          <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-sky-100 text-sky-900 text-xs font-bold">👤 ผู้ทดสอบ: <span id="zones-pid-label">P01</span></span>
+        </div>
+        <h2 class="text-xl sm:text-2xl font-bold text-slate-900">5 โซนกล้ามเนื้อหลักจากการนั่งนาน (Upper Crossed Syndrome)</h2>
+        <p class="text-sm text-slate-600 mt-1">แตะจุดบนแผนภาพร่างกาย เพื่อดูภาพตัวอย่างท่าและประเมินความตึงก่อนเริ่ม (Pre-test NRS)</p>
+      </div>
+
+      <!-- Interactive Realistic Upper-Body SVG Map (Centered) -->
+      <div class="max-w-lg mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+        <div class="text-center mb-4">
+          <h3 class="text-base sm:text-lg font-bold text-slate-900">แผนภาพตำแหน่งกล้ามเนื้อส่วนบน</h3>
+          <p class="text-xs sm:text-sm text-teal-700 font-semibold mt-0.5">แตะจุด 1–5 เพื่อเลือก</p>
+        </div>
+
+        <div class="relative w-full max-w-sm mx-auto bg-gradient-to-b from-slate-50 to-sky-50/50 rounded-2xl border border-slate-200/80 p-3">
+          <svg viewBox="0 0 280 315" class="w-full h-auto select-none" aria-label="แผนภาพเลือก 5 โซนกล้ามเนื้อส่วนบน">
+              <defs>
+                <pattern id="medGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+                  <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e2e8f0" stroke-width="0.6"/>
+                </pattern>
+                <linearGradient id="mapSkin" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#fde8d4" />
+                  <stop offset="100%" stop-color="#f5cba7" />
+                </linearGradient>
+                <linearGradient id="mapShirt" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#e0f2fe" />
+                  <stop offset="100%" stop-color="#bae6fd" />
+                </linearGradient>
+              </defs>
+              <rect width="280" height="315" fill="url(#medGrid)" rx="14" />
+
+              <!-- Realistic Upper Body Human Silhouette -->
+              <g stroke="#64748b" stroke-width="1.6" stroke-linejoin="round">
+                <!-- Hair & Head -->
+                <ellipse cx="140" cy="48" rx="22" ry="27" fill="url(#mapSkin)" />
+                <path d="M 118 44 C 119 20, 161 20, 162 44 C 154 34, 126 34, 118 44 Z" fill="#334155" stroke="none" />
+                <!-- Neck -->
+                <path d="M 129 73 L 129 94 L 151 94 L 151 73" fill="url(#mapSkin)" />
+                <!-- Torso / Shoulders -->
+                <path d="M 129 94 C 112 96, 84 103, 76 120 L 60 198 C 58 208, 69 214, 77 204 L 93 150 L 95 258 C 95 270, 185 270, 185 258 L 187 150 L 203 204 C 211 214, 222 208, 220 198 L 204 120 C 196 103, 168 96, 151 94 Z" fill="url(#mapShirt)" />
+                <!-- Forearms & Hands -->
+                <path d="M 62 202 L 54 246 C 52 254, 65 256, 68 248 L 77 204" fill="url(#mapSkin)" />
+                <path d="M 218 202 L 226 246 C 228 254, 215 256, 212 248 L 203 204" fill="url(#mapSkin)" />
+              </g>
+              <line x1="140" y1="84" x2="140" y2="255" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 4" />
+
+              <!-- 1. NECK -->
+              <g class="cursor-pointer" onclick="selectZone('neck')" role="button" tabindex="0" aria-label="1. คอ">
+                <circle cx="140" cy="84" r="15" fill="#0d9488" class="hotspot-ring" />
+                <circle cx="140" cy="84" r="10" fill="#0d9488" stroke="#ffffff" stroke-width="2.2" />
+                <text x="140" y="88" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">1</text>
+                <line x1="151" y1="82" x2="196" y2="58" stroke="#0f766e" stroke-width="1.4" />
+                <rect x="196" y="45" width="72" height="23" rx="6" fill="#0f766e" />
+                <text x="232" y="60" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="600">1. คอ</text>
+              </g>
+
+              <!-- 2. SHOULDERS -->
+              <g class="cursor-pointer" onclick="selectZone('shoulders')" role="button" tabindex="0" aria-label="2. บ่า-ไหล่">
+                <circle cx="92" cy="112" r="15" fill="#0d9488" class="hotspot-ring" />
+                <circle cx="92" cy="112" r="10" fill="#0d9488" stroke="#ffffff" stroke-width="2.2" />
+                <text x="92" y="116" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">2</text>
+                <line x1="80" y1="108" x2="54" y2="86" stroke="#0f766e" stroke-width="1.4" />
+                <rect x="6" y="66" width="76" height="23" rx="6" fill="#0f766e" />
+                <text x="44" y="81" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="600">2. บ่า–ไหล่</text>
+              </g>
+
+              <!-- 3. CHEST & SCAPULA (W-STRETCH FLAGSHIP) -->
+              <g class="cursor-pointer" onclick="selectZone('chest')" role="button" tabindex="0" aria-label="3. หน้าอก-เปิดไหล่">
+                <circle cx="140" cy="134" r="16" fill="#0284c7" class="hotspot-ring" />
+                <circle cx="140" cy="134" r="10.5" fill="#0284c7" stroke="#ffffff" stroke-width="2.2" />
+                <text x="140" y="138" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">3</text>
+                <line x1="152" y1="132" x2="188" y2="112" stroke="#0369a1" stroke-width="1.4" />
+                <rect x="180" y="92" width="96" height="23" rx="6" fill="#0284c7" />
+                <text x="228" y="107" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">3. อก–เปิดไหล่ ★</text>
+              </g>
+
+              <!-- 4. UPPER BACK / LATS -->
+              <g class="cursor-pointer" onclick="selectZone('upperback')" role="button" tabindex="0" aria-label="4. หลังบน-สะบัก">
+                <circle cx="166" cy="176" r="15" fill="#0d9488" class="hotspot-ring" />
+                <circle cx="166" cy="176" r="10" fill="#0d9488" stroke="#ffffff" stroke-width="2.2" />
+                <text x="166" y="180" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">4</text>
+                <line x1="178" y1="174" x2="196" y2="164" stroke="#0f766e" stroke-width="1.4" />
+                <rect x="182" y="148" width="94" height="23" rx="6" fill="#0f766e" />
+                <text x="229" y="163" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="600">4. หลังบน–สะบัก</text>
+              </g>
+
+              <!-- 5. WRISTS & FOREARMS -->
+            <g class="cursor-pointer" onclick="selectZone('wrists')" role="button" tabindex="0" aria-label="5. ข้อมือ-แขน">
+              <circle cx="62" cy="236" r="15" fill="#0d9488" class="hotspot-ring" />
+              <circle cx="62" cy="236" r="10" fill="#0d9488" stroke="#ffffff" stroke-width="2.2" />
+              <text x="62" y="240" text-anchor="middle" fill="#ffffff" font-size="10" font-weight="700">5</text>
+              <line x1="72" y1="242" x2="100" y2="280" stroke="#0f766e" stroke-width="1.4" />
+              <rect x="92" y="278" width="98" height="23" rx="6" fill="#0f766e" />
+              <text x="141" y="293" text-anchor="middle" fill="#ffffff" font-size="10.5" font-weight="600">5. ข้อมือ–แขน</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 3: EXERCISE PREVIEW + PRE-TEST NRS + FLEXIBILITY MODE -->
+    <!-- ================================================================ -->
+    <section id="stage-preview" class="hidden space-y-5">
+      <!-- Top Bar -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+        <div class="flex items-center gap-3">
+          <button id="btn-preview-back" type="button" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer" aria-label="กลับหน้าเลือกโซน">
+            <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span id="prev-zone-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">โซน</span>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">ขั้นตอนที่ 2 • ดูตัวอย่างท่า &amp; ประเมินก่อนฝึก</span>
+            </div>
+            <h2 id="prev-title" class="text-base sm:text-xl font-bold text-slate-900 mt-0.5">ชื่อท่ายืด</h2>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="btn-preview-start-sim" type="button" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs sm:text-sm transition cursor-pointer">
+            🎛️ จำลองเซ็นเซอร์
+          </button>
+          <button id="btn-preview-start-camera" type="button" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm shadow-sm transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>เริ่มปฏิบัติ</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Left (7 cols): Auto-Playing Realistic Human Animation (Start -> Finish) -->
+        <div class="lg:col-span-7 space-y-4">
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">ตัวอย่างการทำท่าตั้งแต่เริ่มจนจบ (เล่นวนอัตโนมัติ)</h3>
+                <p class="text-xs text-slate-500">สังเกตตำแหน่งกล้ามเนื้อที่เรืองแสงสีแดงและทิศลูกศรก่อนกดเริ่ม</p>
+              </div>
+              <button id="btn-preview-toggle-auto" type="button" class="text-xs font-semibold text-teal-700 hover:text-teal-900 cursor-pointer shrink-0">
+                หยุดเล่นวน
+              </button>
+            </div>
+
+            <div class="p-5 space-y-4">
+              <div class="relative w-full bg-gradient-to-b from-slate-50 to-teal-50/50 rounded-2xl border border-slate-200/80 p-4 flex flex-col items-center justify-center">
+                <div class="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/95 border border-slate-200 text-xs font-bold text-teal-800 shadow-xs">
+                  <span class="w-2 h-2 rounded-full bg-teal-500 animate-pulse"></span>
+                  <span id="prev-anim-step-label">ขั้นที่ 1</span>
+                </div>
+                <div id="preview-diagram-container" class="w-full flex items-center justify-center py-2"></div>
+                <div id="prev-anim-caption" class="mt-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold text-center w-full max-w-lg"></div>
+              </div>
+
+              <!-- Clickable Step Timeline -->
+              <ol id="prev-steps-list" class="space-y-2 text-xs sm:text-sm"></ol>
+            </div>
+          </div>
+
+          <!-- Scientific Rationale Card -->
+          <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2">
+              <svg class="w-4 h-4 text-teal-600 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+              </svg>
+              <h3 class="text-sm font-bold text-slate-900">หลักการทางวิทยาศาสตร์รองรับและข้อควรระวัง</h3>
+            </div>
+            <div class="px-4 pt-2.5 flex gap-1.5 border-b border-slate-100">
+              <button type="button" data-sci-tab="muscles" class="sci-tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-teal-600 text-teal-700 cursor-pointer">กล้ามเนื้อเป้าหมาย</button>
+              <button type="button" data-sci-tab="biomechanics" class="sci-tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer">ชีวกลศาสตร์</button>
+              <button type="button" data-sci-tab="physiology" class="sci-tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer">สรีรวิทยาการยืด</button>
+            </div>
+            <div id="sci-tab-content" class="p-5 text-sm text-slate-700 leading-relaxed"></div>
+            <div class="mx-5 mb-5 p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-xs text-amber-900 leading-relaxed">
+              <strong>ข้อควรระวัง:</strong> <span id="prev-caution-text"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right (5 cols): Pre-test Experiment Setup Card (Flexibility Mode, Pre-test NRS 0-10) -->
+        <div class="lg:col-span-5 space-y-4">
+          <div class="bg-white rounded-2xl border-2 border-teal-200 shadow-sm p-5 space-y-5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span class="text-[11px] font-bold uppercase tracking-wider text-teal-700">ประเมินอาการก่อนฝึก (Pre-test)</span>
+                <h3 class="text-base font-bold text-slate-900">ตั้งค่าก่อนเริ่มฝึก</h3>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 text-xs font-mono font-bold">👤 <span id="preview-pid-badge">P01</span></span>
+            </div>
+
+            <!-- Flexibility Level Toggle -->
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-bold text-slate-700">1. ระดับความยืดหยุ่นของร่างกาย</span>
+                <span class="text-[11px] text-slate-500">ปรับเกณฑ์องศาอัตโนมัติ</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btn-flex-standard" type="button" onclick="setFlexMode('standard')"
+                  class="p-3 rounded-xl border-2 text-left transition cursor-pointer border-teal-600 bg-teal-50">
+                  <div class="text-xs font-bold text-teal-900">มาตรฐาน (Standard)</div>
+                  <div class="text-[11px] text-teal-700 mt-0.5">เกณฑ์ช่วงองศาปกติ</div>
+                </button>
+                <button id="btn-flex-stiff" type="button" onclick="setFlexMode('stiff')"
+                  class="p-3 rounded-xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:bg-slate-50">
+                  <div class="text-xs font-bold text-slate-800">ตึงมาก (Stiff)</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">ลดเกณฑ์ลง ~5–8°</div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Pre-test NRS 0-10 Selector -->
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-bold text-slate-700">2. ระดับอาการปวด/ตึงก่อนยืด (Pre-test NRS)</span>
+                <span id="pre-nrs-badge" class="px-2 py-0.5 rounded-md text-xs font-bold bg-amber-100 text-amber-800">ระดับ 5</span>
+              </div>
+              <p class="text-[11px] text-slate-500 mb-2">0 = ไม่ปวด/ไม่ตึงเลย &nbsp;|&nbsp; 10 = ปวดตึงมากที่สุด (Farrar et al., 2001)</p>
+              <div id="pre-nrs-grid" class="grid grid-cols-6 sm:grid-cols-11 gap-1.5"></div>
+              <div id="pre-nrs-desc" class="mt-2 text-xs font-semibold text-center py-1.5 px-3 rounded-lg bg-amber-50 text-amber-800 border border-amber-200">
+                ปวด/ตึงระดับปานกลาง (Moderate)
+              </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="pt-1 space-y-2.5">
+              <button id="btn-preview-start-camera-bottom" type="button" class="w-full py-3.5 px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm sm:text-base shadow-md transition cursor-pointer flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+                <span>เริ่มปฏิบัติ</span>
+              </button>
+              <button id="btn-preview-start-sim-bottom" type="button" class="hidden w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs sm:text-sm transition cursor-pointer">
+                🎛️ ทดสอบด้วยโหมดจำลองเซ็นเซอร์ (Admin)
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 4: ALL-IN-ONE FULLSCREEN CAMERA HUD (ZERO-SCROLL 100dvh) -->
+    <!-- ================================================================ -->
+    <section id="stage-exercise" class="hidden fixed inset-0 z-40 h-dvh-full bg-slate-950 flex flex-col overflow-hidden select-none">
+      <div id="canvas-wrapper" class="relative flex-1 w-full h-full bg-slate-950 overflow-hidden">
+        <!-- Live Mirrored Camera + Ghost Guide + Optional Science Skeleton -->
+        <canvas id="pose-canvas" class="block w-full h-full"></canvas>
+
+        <!-- ===== TOP HUD BAR ===== -->
+        <div class="absolute top-0 inset-x-0 z-20 p-2.5 sm:p-4 bg-gradient-to-b from-slate-950/95 via-slate-950/75 to-transparent pointer-events-none">
+          <div class="max-w-6xl mx-auto flex flex-col gap-2">
+            <!-- Row 1: Back, Exercise Info, Science Mode, Mute, Flex Badge -->
+            <div class="flex items-center justify-between gap-2 pointer-events-auto">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <button id="btn-back-to-preview" type="button" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md text-white text-sm font-bold border border-white/25 transition cursor-pointer shrink-0">
+                  <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+                  </svg>
+                  <span class="hidden sm:inline">กลับ</span>
+                </button>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                    <span id="ex-zone-badge" class="px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-extrabold bg-teal-400 text-slate-950 shadow">โซน</span>
+                    <button id="btn-hud-toggle-flex" type="button" class="px-2.5 py-0.5 rounded-full text-xs sm:text-sm font-bold bg-sky-500/30 hover:bg-sky-500/45 text-sky-100 border border-sky-300/50 transition cursor-pointer" title="แตะเพื่อสลับความยืดหยุ่น มาตรฐาน / ตึงมาก">
+                      <span id="hud-flex-badge">มาตรฐาน</span> ⇄
+                    </button>
+                    <span id="hud-side-label" class="text-xs sm:text-base font-bold text-teal-200 truncate drop-shadow">รอบที่ 1</span>
+                  </div>
+                  <h2 id="ex-title" class="text-sm sm:text-xl md:text-2xl font-extrabold text-white truncate drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">ชื่อท่ายืด</h2>
+                </div>
+              </div>
+
+              <!-- Right HUD Controls -->
+              <div class="flex items-center gap-1.5 shrink-0">
+                <!-- Science Mode Toggle (Visible ONLY when Admin Mode + Science Switch enabled) -->
+                <button id="btn-toggle-science" type="button" class="hidden inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900/85 hover:bg-slate-800 text-slate-100 border border-white/25 backdrop-blur-md transition cursor-pointer">
+                  <span>🔬</span>
+                  <span class="hidden sm:inline">โหมดวิทย์</span>
+                </button>
+
+                <!-- Voice Mute Toggle -->
+                <button id="btn-toggle-sound" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold bg-slate-900/85 hover:bg-slate-800 text-teal-300 border border-white/25 backdrop-blur-md transition cursor-pointer" title="เปิด/ปิดเสียงนำทาง">
+                  <span id="sound-icon-text" class="text-base">🔊</span>
+                  <span class="hidden md:inline" id="sound-label-text">เสียงเปิด</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 2: Compact Step Progress Pills -->
+            <div id="step-pills-container" class="flex items-center gap-1.5 sm:gap-2"></div>
+          </div>
+        </div>
+
+        <!-- ===== SCIENCE MODE TELEMETRY PANEL (Toggled by 🔬 โหมดวิทย์) ===== -->
+        <div id="science-telemetry-panel" class="hidden absolute top-28 sm:top-32 left-2.5 sm:left-4 z-25 w-60 sm:w-64 bg-slate-950/90 backdrop-blur-md text-white rounded-2xl border border-teal-400/40 p-3 shadow-2xl space-y-2 text-[11px] sm:text-xs pointer-events-none">
+          <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
+            <span class="font-bold text-teal-300">🔬 Optical Goniometer</span>
+            <span id="sci-mode-tag" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-200">LIVE</span>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <div class="bg-white/5 rounded-lg p-1.5">
+              <div class="text-[10px] text-slate-400">ค่าที่วัดได้</div>
+              <div id="sci-live-val" class="font-mono text-sm font-bold text-amber-300">0°</div>
+            </div>
+            <div class="bg-white/5 rounded-lg p-1.5">
+              <div class="text-[10px] text-slate-400">เกณฑ์เป้าหมาย</div>
+              <div id="sci-target-range" class="font-mono text-sm font-bold text-emerald-300">20–48°</div>
+            </div>
+          </div>
+          <div class="flex justify-between text-[11px]">
+            <span class="text-slate-400">Baseline Offset:</span>
+            <span id="sci-baseline-val" class="font-mono text-sky-300">รอ Calibrate</span>
+          </div>
+          <div class="flex justify-between text-[11px]">
+            <span class="text-slate-400">ความคงที่ของท่า:</span>
+            <span id="sci-compliance-val" class="font-mono font-bold text-emerald-400">100%</span>
+          </div>
+          <div class="border-t border-white/10 pt-1.5 space-y-1" id="sci-rules-list">
+            <!-- Live biomechanical pass/fail checklist -->
+          </div>
+        </div>
+
+        <!-- ===== COMPACT REALISTIC HUMAN REFERENCE PIP (TOP-RIGHT) ===== -->
+        <div id="hud-human-ref-card" class="absolute top-28 sm:top-32 right-2.5 sm:right-4 z-20 w-28 sm:w-44 bg-white/95 backdrop-blur-md rounded-2xl border-2 border-teal-400/80 shadow-2xl overflow-hidden pointer-events-none">
+          <div class="px-2 py-1.5 bg-slate-900 text-teal-300 text-xs sm:text-sm font-bold text-center truncate" id="hud-human-ref-label">
+            ท่าตัวอย่าง
+          </div>
+          <div id="hud-human-ref-svg" class="p-1.5 bg-gradient-to-b from-slate-50 to-teal-50/70 flex items-center justify-center"></div>
+        </div>
+
+        <!-- ===== FLOATING REAL-TIME ANTI-CHEAT CORRECTION ALERT ===== -->
+        <div id="coaching-pill-wrap" class="hidden absolute top-28 sm:top-32 left-1/2 -translate-x-1/2 z-25 w-[92%] sm:w-auto sm:max-w-2xl pointer-events-none">
+          <div id="coaching-pill" class="px-5 py-3 sm:px-7 sm:py-3.5 rounded-2xl bg-amber-400 text-slate-950 font-heading font-extrabold text-base sm:text-xl md:text-2xl shadow-[0_8px_30px_rgba(0,0,0,0.65)] border-2 border-white text-center leading-snug">
+            ⚠ ปรับท่าตามคำแนะนำ
+          </div>
+        </div>
+
+        <!-- ===== FLOATING AUTO-FRAMING CHECK OVERLAY (Before Step 1) ===== -->
+        <div id="framing-guide-overlay" class="hidden absolute inset-0 z-15 flex flex-col items-center justify-center pointer-events-none p-5">
+          <div class="w-[86%] max-w-lg h-[56%] border-4 border-dashed border-amber-400 rounded-3xl bg-amber-500/10 flex flex-col items-center justify-end pb-6 px-4 text-center">
+            <div class="px-5 py-3 rounded-2xl bg-slate-950/95 text-amber-300 font-heading font-extrabold text-base sm:text-xl md:text-2xl border-2 border-amber-400 shadow-2xl leading-snug">
+              📷 ถอยหลังอีกนิดให้เห็นศีรษะ ไหล่ และข้อศอกทั้งสองข้าง
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== STEP SUCCESS MILESTONE FLASH ("✓ ถูกต้อง!") ===== -->
+        <div id="step-success-overlay" class="hidden absolute inset-0 bg-emerald-950/55 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center z-25 pointer-events-none">
+          <div class="animate-check-pop bg-white rounded-3xl px-7 py-6 shadow-2xl border-4 border-emerald-400 flex flex-col items-center max-w-md w-full">
+            <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500 text-white flex items-center justify-center mb-3 shadow-lg">
+              <svg class="w-10 h-10 sm:w-12 sm:h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+            </div>
+            <div class="text-2xl sm:text-3xl font-extrabold text-emerald-700 font-heading">✓ ถูกต้อง!</div>
+            <div id="step-success-next-text" class="text-base sm:text-xl text-slate-800 mt-1.5 font-bold leading-snug"></div>
+          </div>
+        </div>
+
+        <!-- ===== BOTTOM HUD BAR (Timer, Breathing Pacer, Step Instruction, Sim Controls) ===== -->
+        <div class="absolute bottom-0 inset-x-0 z-20 p-2.5 sm:p-4 bg-gradient-to-t from-slate-950 via-slate-950/90 to-transparent">
+          <div class="max-w-5xl mx-auto space-y-2">
+
+            <!-- Compact Simulation Controls (Visible ONLY in Simulation Mode) -->
+            <div id="sim-controls-panel" class="hidden px-3.5 py-2.5 rounded-2xl bg-slate-900/92 backdrop-blur-md border border-teal-400/40 flex flex-wrap items-center gap-2.5 text-white">
+              <span class="text-[11px] font-bold text-teal-300 shrink-0">จำลองท่า:</span>
+              <input id="sim-progress-slider" type="range" min="0" max="100" value="0" class="flex-1 min-w-[110px] sci-slider" />
+              <span id="sim-progress-readout" class="font-mono text-xs font-bold text-teal-300 w-9 text-right">0%</span>
+              <label class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300 cursor-pointer shrink-0 bg-amber-500/15 px-2.5 py-1 rounded-lg border border-amber-400/30">
+                <input id="sim-fault-toggle" type="checkbox" class="accent-amber-400 w-3.5 h-3.5 cursor-pointer" />
+                <span>จำลองทำผิดท่า (Auto-Pause)</span>
+              </label>
+              <button id="btn-sim-snap-match" type="button" class="px-3 py-1 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold transition cursor-pointer shrink-0">
+                ท่าถูก 100%
+              </button>
+            </div>
+
+            <!-- Main Bottom Guidance + Hold Timer + Breathing Pacer Card -->
+            <div class="bg-slate-950/92 backdrop-blur-md text-white px-4 py-3.5 sm:px-6 sm:py-4 rounded-2xl border-2 border-white/25 shadow-[0_10px_40px_rgba(0,0,0,0.75)]">
+              <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 sm:gap-4">
+                <!-- Left: Step Icon & Instruction -->
+                <div class="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0 flex-1">
+                  <div id="step-status-icon" class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-teal-500/30 border-2 border-teal-400 flex items-center justify-center shrink-0 text-teal-200 font-extrabold text-xl sm:text-2xl shadow">
+                    1
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span id="step-banner-sub" class="text-xs sm:text-base font-extrabold text-teal-300 tracking-wide">ขั้นที่ 1</span>
+                      <span id="posture-status-badge" class="text-xs sm:text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-white/15 text-white border border-white/25">กำลังตรวจจับท่า</span>
+                    </div>
+                    <div id="step-banner-main" class="text-lg sm:text-2xl md:text-3xl font-heading font-extrabold text-white leading-snug mt-1 drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
+                      กรุณานั่งตัวตรง หันหน้าเข้ากล้อง
+                    </div>
+                    <div id="live-feedback-text" class="text-sm sm:text-lg md:text-xl font-semibold text-teal-200 mt-1 leading-snug">
+                      จัดศีรษะและหัวไหล่ให้ตรงกับเงาไกด์
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Right: Hold Countdown Timer + Breathing Pacer (or Reset/Skip) -->
+                <div class="flex items-center gap-2.5 shrink-0 w-full sm:w-auto justify-end">
+                  <div id="hold-timer-box" class="hidden flex-1 sm:flex-none flex items-center justify-between sm:justify-center gap-3 px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl bg-emerald-600 border-2 border-emerald-300 shadow-lg">
+                    <div class="text-left sm:text-right">
+                      <div id="hold-status-text" class="text-xs sm:text-base font-extrabold text-white leading-tight">✓ ท่าถูก • ค้างไว้</div>
+                      <div id="breathing-pacer-text" class="text-xs sm:text-base font-bold text-emerald-100 mt-0.5">หายใจเข้า 4 วิ...</div>
+                    </div>
+                    <div class="font-mono text-4xl sm:text-5xl md:text-6xl font-extrabold leading-none text-white drop-shadow">
+                      <span id="hud-hold-seconds">15</span><span class="text-base sm:text-xl font-bold ml-0.5">วิ</span>
+                    </div>
+                  </div>
+
+                  <button id="btn-reset-round" type="button" class="px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-bold border border-white/25 transition cursor-pointer shrink-0">
+                    เริ่มใหม่
+                  </button>
+                </div>
+              </div>
+
+              <!-- Progress Bar -->
+              <div class="mt-3 w-full h-3 sm:h-3.5 bg-white/20 rounded-full overflow-hidden">
+                <div id="unified-progress-bar" class="h-full bg-emerald-400 rounded-full transition-all duration-100" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ===== CAMERA PERMISSION FALLBACK OVERLAY ===== -->
+        <div id="camera-overlay" class="hidden absolute inset-0 bg-slate-950/92 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30">
+          <div class="w-14 h-14 rounded-2xl bg-teal-500/20 border border-teal-400/30 flex items-center justify-center mb-4">
+            <svg class="w-7 h-7 text-teal-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <h3 class="text-white text-base sm:text-lg font-bold">อนุญาตใช้กล้องเพื่อเริ่มตรวจจับท่า</h3>
+          <p class="text-slate-300 text-xs sm:text-sm max-w-md mt-1.5 leading-relaxed">
+            หากอุปกรณ์ไม่มีกล้องหรือถูกบล็อกสิทธิ์ สามารถสลับไปใช้โหมดจำลองเซ็นเซอร์ได้ทันที
+          </p>
+          <div id="camera-error-box" class="hidden mt-3 p-3 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs max-w-md"></div>
+          <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button id="btn-start-camera" type="button" class="px-5 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm shadow transition cursor-pointer">
+              อนุญาตเปิดกล้อง
+            </button>
+            <button id="btn-switch-to-sim-from-overlay" type="button" class="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium text-sm border border-white/15 transition cursor-pointer">
+              ใช้โหมดจำลองเซ็นเซอร์แทน
+            </button>
+          </div>
+        </div>
+
+        <!-- ===== SIDE SWITCH TRANSITION OVERLAY ===== -->
+        <div id="transition-overlay" class="hidden absolute inset-0 bg-teal-950/92 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center z-30">
+          <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-400/25 border-2 border-emerald-300 text-white flex items-center justify-center mb-4">
+            <svg class="w-10 h-10 sm:w-12 sm:h-12" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <h3 class="text-white text-2xl sm:text-4xl font-extrabold font-heading">ครบเวลารอบที่ 1 แล้ว!</h3>
+          <p id="transition-next-msg" class="text-teal-100 text-base sm:text-2xl font-bold mt-2">เตรียมสลับข้างเพื่อยืดอีกด้านให้สมดุล</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STAGE 5: POST-TEST NRS & SESSION SUMMARY SCREEN -->
+    <!-- ================================================================ -->
+    <section id="stage-summary" class="hidden max-w-2xl mx-auto">
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <!-- Success Banner -->
+        <div class="bg-gradient-to-r from-emerald-600 to-teal-600 text-white px-6 py-5 text-center">
+          <div class="w-12 h-12 rounded-full bg-white/20 mx-auto flex items-center justify-center mb-2">
+            <svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <h2 class="text-lg sm:text-xl font-bold">คลายกล้ามเนื้อครบตามเกณฑ์ควบคุม!</h2>
+          <p id="summary-ex-name" class="text-xs sm:text-sm text-emerald-100 mt-0.5">ชื่อท่า</p>
+          <div class="mt-2 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-white/20 text-xs font-bold">
+            <span>👤 ผู้ทดสอบ:</span>
+            <span id="summary-pid-label" class="font-mono">P01</span>
+          </div>
+        </div>
+
+        <div class="p-5 sm:p-6 space-y-5">
+          <!-- Controlled Variable Metrics -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="text-[11px] text-slate-500">เวลาค้างท่าจริง</div>
+              <div id="sum-valid-time" class="font-mono text-base font-bold text-slate-900 mt-0.5">0.0 s</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="text-[11px] text-slate-500">ความถูกต้องของท่า</div>
+              <div id="sum-compliance" class="font-mono text-base font-bold text-emerald-700 mt-0.5">100%</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="text-[11px] text-slate-500">ค่ามุม/เกณฑ์เฉลี่ย</div>
+              <div id="sum-avg-metric" class="font-mono text-base font-bold text-sky-700 mt-0.5">-</div>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="text-[11px] text-slate-500">ระดับความยืดหยุ่น</div>
+              <div id="sum-flex-mode" class="text-xs sm:text-sm font-bold text-teal-800 mt-1">มาตรฐาน</div>
+            </div>
+          </div>
+
+          <!-- Post-test NRS 0-10 Selector -->
+          <div class="p-4 rounded-xl bg-teal-50/50 border border-teal-200 space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <div class="text-xs font-bold text-teal-900">ประเมินระดับอาการปวด/ตึงหลังยืด (Post-test NRS)</div>
+                <div class="text-[11px] text-slate-500">แตะเลือกระดับ 0–10 ด้านล่าง ระบบจะบันทึกและอัปเดตผลให้อัตโนมัติทันที</div>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700">
+                ก่อนฝึก (Pre): <strong id="sum-pre-nrs-val" class="font-mono text-amber-700">5</strong>
+              </span>
+            </div>
+            <div id="post-nrs-grid" class="grid grid-cols-6 sm:grid-cols-11 gap-1.5"></div>
+            <div class="flex items-center justify-between px-3 py-2 rounded-lg bg-white border border-teal-200/80 text-xs">
+              <span class="text-slate-600">หลังฝึก (Post-NRS): <strong id="sum-post-nrs-val" class="font-mono text-emerald-700">5</strong></span>
+              <span id="sum-reduction-badge" class="font-bold text-teal-700">คงที่ (0 ระดับ)</span>
+            </div>
+          </div>
+
+          <!-- Always-On Auto-Save & Google Sheets Sync Indicator -->
+          <div id="auto-save-status-badge" class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold text-center flex flex-col items-center justify-center gap-1">
+            <div class="flex items-center justify-center gap-2">
+              <span>✓</span>
+              <span id="auto-save-status-text">บันทึกผลการทดลองลงระบบอัตโนมัติเรียบร้อยแล้ว</span>
+            </div>
+            <div id="sheet-sync-status" class="text-[11px] font-medium text-teal-700">
+              ☁️ กำลังส่งข้อมูลเข้า Google Sheets...
+            </div>
+          </div>
+
+          <!-- Action Buttons -->
+          <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+            <button id="btn-summary-zones" type="button" class="flex-1 py-3 px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm shadow-sm transition cursor-pointer">
+              เลือกยืดโซนอื่นต่อ
+            </button>
+            <button id="btn-summary-open-csv" type="button" class="hidden py-3 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold text-sm transition cursor-pointer">
+              ดูตาราง / ส่งออก CSV
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ==================== SWITCH PARTICIPANT CONFIRM MODAL ==================== -->
+  <div id="switch-participant-modal" class="hidden fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 bg-gradient-to-r from-sky-900 to-teal-900 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span>👤</span>
+          <h3 class="text-sm sm:text-base font-bold">เปลี่ยนผู้ทดสอบคนใหม่</h3>
+        </div>
+        <button id="btn-close-switch-pid" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-200 cursor-pointer" aria-label="ปิด">✕</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-950 flex items-center justify-between">
+          <span>ผู้ทดสอบปัจจุบัน:</span>
+          <strong id="switch-modal-current-pid" class="font-mono text-sm font-bold text-sky-800">P01</strong>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+          เมื่อเปลี่ยนผู้ทดสอบ ระบบจะพาไปยังหน้า<strong>กรอกชื่อผู้ทดสอบและประเมินความเสี่ยง (Safety Triage)</strong> ใหม่ เพื่อความปลอดภัยของแต่ละบุคคล
+        </p>
+        <p class="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+          ✓ ข้อมูลผลการฝึกที่บันทึกไว้ก่อนหน้าจะยังคงอยู่ครบถ้วน
+        </p>
+        <div class="flex items-center gap-2 pt-1">
+          <button id="btn-cancel-switch-pid" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition cursor-pointer">
+            ยกเลิก
+          </button>
+          <button id="btn-confirm-switch-pid" type="button" class="flex-1 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm shadow-sm transition cursor-pointer">
+            เปลี่ยนผู้ทดสอบ
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ADMIN PIN MODAL ==================== -->
+  <div id="admin-pin-modal" class="hidden fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <span>🔐</span>
+          <h3 class="text-sm sm:text-base font-bold">เข้าสู่โหมดผู้ดูแลระบบ</h3>
+        </div>
+        <button id="btn-close-pin" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer" aria-label="ปิด">✕</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          สำหรับนักวิจัย ครูที่ปรึกษา หรือคณะกรรมการ เพื่อเข้าถึงข้อมูลทดลอง CSV, โหมดวิทย์, โหมดจำลองเซ็นเซอร์ และเอกสาร IOC
+        </p>
+        <div>
+          <label for="admin-pin-input" class="block text-xs font-bold text-slate-700 mb-1.5">กรอกรหัส PIN 4 หลัก</label>
+          <input id="admin-pin-input" type="password" inputmode="numeric" maxlength="4" placeholder="••••"
+            class="w-full px-4 py-3 rounded-xl border border-slate-300 focus:border-teal-500 focus:ring-2 focus:ring-teal-200 outline-none font-mono text-center text-xl tracking-[0.5em] font-bold text-slate-900" />
+          <div class="mt-1.5 flex items-center justify-between text-[11px]">
+            <span class="text-slate-400">รหัสเริ่มต้น: <strong class="font-mono text-slate-600">1234</strong></span>
+            <span id="admin-pin-error" class="hidden text-rose-600 font-bold">รหัส PIN ไม่ถูกต้อง</span>
+          </div>
+        </div>
+        <button id="btn-submit-pin" type="button" class="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-heading font-bold text-sm transition cursor-pointer">
+          ปลดล็อกโหมดผู้ดูแล
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ADMIN PANEL MODAL ==================== -->
+  <div id="admin-panel-modal" class="hidden fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold">⚙ แผงผู้ดูแลระบบ (Admin Panel)</h3>
+          <p class="text-[11px] text-slate-300">เครื่องมือสำหรับนักวิจัยและสาธิตโครงงานวิทยาศาสตร์</p>
+        </div>
+        <button id="btn-close-admin-panel" type="button" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 cursor-pointer" aria-label="ปิด">✕</button>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <!-- Feature Toggles -->
+        <div class="space-y-2.5">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500">สวิตช์เปิดใช้งานเครื่องมือหน้ากล้อง</div>
+          <label class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+            <div>
+              <div class="text-sm font-bold text-slate-900">🔬 โหมดวิทย์ (Science Mode)</div>
+              <div class="text-xs text-slate-500">แสดงปุ่มเปิดโครงข้อต่อ ค่ามุมเรียลไทม์ และเช็กลิสต์ Anti-Cheat</div>
+            </div>
+            <input id="toggle-admin-science" type="checkbox" checked class="w-5 h-5 accent-teal-600 cursor-pointer" />
+          </label>
+          <label class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+            <div>
+              <div class="text-sm font-bold text-slate-900">🎛️ โหมดจำลองเซ็นเซอร์ (Simulation Mode)</div>
+              <div class="text-xs text-slate-500">แสดงปุ่มทดสอบแบบไม่ใช้กล้อง พร้อมแถบจำลองทำผิดท่า Auto-Pause</div>
+            </div>
+            <input id="toggle-admin-sim" type="checkbox" checked class="w-5 h-5 accent-teal-600 cursor-pointer" />
+          </label>
+        </div>
+
+        <!-- Research & Data Tools -->
+        <div class="space-y-2.5 pt-1">
+          <div class="text-xs font-bold uppercase tracking-wider text-slate-500">ข้อมูลการทดลองและเอกสารโครงงาน</div>
+          <button id="btn-admin-open-datalog" type="button" class="w-full p-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-left flex items-center justify-between transition cursor-pointer">
+            <div>
+              <div class="text-sm font-bold text-emerald-950">📊 ข้อมูลการทดลอง &amp; ส่งออก CSV</div>
+              <div class="text-xs text-emerald-700">ดูสถิติ Pre/Post NRS และดาวน์โหลดตาราง (UTF-8 BOM)</div>
+            </div>
+            <span id="datalog-count-badge" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-mono text-xs font-bold">0</span>
+          </button>
+
+          <button id="btn-admin-open-ioc" type="button" class="w-full p-3.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-left flex items-center justify-between transition cursor-pointer">
+            <div>
+              <div class="text-sm font-bold text-sky-950">📚 กรอบวิชาการ / เอกสาร IOC</div>
+              <div class="text-xs text-sky-700">สมการ Optical Goniometer, ตัวแปร และเอกสารอ้างอิงวิชาการ</div>
+            </div>
+            <span class="text-sky-700 font-bold text-sm">→</span>
+          </button>
+
+          <button id="btn-admin-new-participant" type="button" class="w-full p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-left flex items-center justify-between transition cursor-pointer">
+            <div>
+              <div class="text-sm font-bold text-amber-950">🔄 เริ่มผู้ทดสอบคนใหม่ (รีเซ็ตชื่อ + คัดกรอง)</div>
+              <div class="text-xs text-amber-800">ล้างชื่อปัจจุบันเพื่อรับผู้ทดสอบคนถัดไป (ไม่ลบประวัติ CSV)</div>
+            </div>
+            <span class="text-amber-700 font-bold text-sm">↺</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== EXPERIMENT DATA LOG & CSV EXPORT MODAL ==================== -->
+  <div id="datalog-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-5 sm:px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-base sm:text-lg font-bold text-slate-900">ข้อมูลการทดลอง (Experiment Data Log)</h3>
+          <p class="text-xs text-slate-500">สรุปสถิติเบื้องต้นและส่งออกไฟล์ CSV (UTF-8 BOM) สำหรับวิเคราะห์ใน Excel / Google Sheets</p>
+        </div>
+        <button id="btn-close-datalog" type="button" class="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer" aria-label="ปิด">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Summary Stats Cards -->
+      <div class="p-4 sm:p-5 bg-slate-50 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
+        <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+          <div class="text-[11px] text-slate-500">จำนวนครั้ง (N)</div>
+          <div id="stat-n" class="font-mono text-lg font-bold text-slate-900">0</div>
+        </div>
+        <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+          <div class="text-[11px] text-slate-500">เฉลี่ย Pre-NRS</div>
+          <div id="stat-pre" class="font-mono text-lg font-bold text-amber-600">-</div>
+        </div>
+        <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+          <div class="text-[11px] text-slate-500">เฉลี่ย Post-NRS</div>
+          <div id="stat-post" class="font-mono text-lg font-bold text-emerald-600">-</div>
+        </div>
+        <div class="bg-white p-2.5 rounded-xl border border-slate-200">
+          <div class="text-[11px] text-slate-500">ลดลงเฉลี่ย</div>
+          <div id="stat-red" class="font-mono text-base font-bold text-teal-700">-</div>
+        </div>
+        <div class="bg-white p-2.5 rounded-xl border border-slate-200 col-span-2 sm:col-span-1">
+          <div class="text-[11px] text-slate-500">ท่าถูกเฉลี่ย</div>
+          <div id="stat-comp" class="font-mono text-lg font-bold text-sky-700">-</div>
+        </div>
+      </div>
+
+      <!-- Google Sheets Cloud Sync Panel (Admin Only) -->
+      <div class="px-4 sm:px-5 py-3 bg-teal-50/70 border-b border-teal-200 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-teal-950">
+            <span>☁️ การเชื่อมต่อ Google Sheets (Auto-Sync)</span>
+            <span id="gas-status-pill" class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px]">พร้อมส่งอัตโนมัติ</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btn-test-gas-sync" type="button" class="px-3 py-1.5 rounded-lg bg-white hover:bg-teal-100 text-teal-800 border border-teal-300 text-xs font-bold transition cursor-pointer">
+              🧪 ทดสอบส่งข้อมูล
+            </button>
+            <button id="btn-sync-all-logs" type="button" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition cursor-pointer">
+              ☁️ ซิงค์ข้อมูลทั้งหมดขึ้นชีต
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-1.5">
+          <input id="gas-url-input" type="url" placeholder="วางลิงก์ Google Apps Script Web App (/exec)"
+            class="flex-1 px-3 py-1.5 rounded-lg bg-white border border-teal-300 focus:border-teal-600 outline-none text-[11px] font-mono text-slate-700" />
+          <div class="flex gap-1.5 shrink-0">
+            <button id="btn-save-gas-url" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition cursor-pointer">
+              บันทึก URL
+            </button>
+            <button id="btn-reset-gas-url" type="button" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 text-xs font-semibold transition cursor-pointer" title="คืนค่าลิงก์เริ่มต้น">
+              คืนค่าเดิม
+            </button>
+          </div>
+        </div>
+        <div id="gas-sync-feedback" class="hidden text-xs font-semibold px-3 py-1.5 rounded-lg"></div>
+      </div>
+
+      <!-- Table -->
+      <div class="flex-1 overflow-auto p-4 sm:p-5">
+        <div id="datalog-empty" class="text-center py-10 text-sm text-slate-500">
+          ยังไม่มีข้อมูลการทดลองที่บันทึกไว้ — เมื่อฝึกท่าครบตามเวลา ระบบจะบันทึกผลอัตโนมัติทันที
+        </div>
+        <div id="datalog-table-wrap" class="hidden overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-xs text-left whitespace-nowrap">
+            <thead class="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+              <tr>
+                <th class="px-3 py-2.5">เวลา</th>
+                <th class="px-3 py-2.5">ชื่อ - สกุล</th>
+                <th class="px-3 py-2.5">โซน/ท่า</th>
+                <th class="px-3 py-2.5">ระดับ</th>
+                <th class="px-3 py-2.5 text-center">Pre</th>
+                <th class="px-3 py-2.5 text-center">Post</th>
+                <th class="px-3 py-2.5 text-center">ลดลง</th>
+                <th class="px-3 py-2.5 text-right">เวลาจริง</th>
+                <th class="px-3 py-2.5 text-right">ท่าถูก</th>
+                <th class="px-3 py-2.5 text-center">ชีต</th>
+                <th class="px-3 py-2.5 text-center">ลบ</th>
+              </tr>
+            </thead>
+            <tbody id="datalog-tbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Footer Actions -->
+      <div class="px-5 sm:px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2">
+          <button id="btn-clear-all-logs" type="button" class="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-xs font-semibold transition cursor-pointer">
+            ล้างข้อมูลทั้งหมด
+          </button>
+          <span id="clear-confirm-hint" class="hidden text-xs text-rose-600 font-semibold">กดอีกครั้งเพื่อยืนยันการล้างข้อมูล</span>
+        </div>
+        <button id="btn-export-csv" type="button" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-heading font-bold text-xs sm:text-sm shadow-sm transition cursor-pointer">
+          ⬇ ส่งออก CSV (Excel / Google Sheets)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ACADEMIC FRAMEWORK & IOC MODAL ==================== -->
+  <div id="ioc-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <h3 class="text-base sm:text-lg font-bold text-slate-900">กรอบอ้างอิงทางวิชาการ &amp; แนวทางตรวจสอบความเที่ยงตรง (IOC)</h3>
+          <p class="text-xs text-slate-500">เอกสารอ้างอิง สมการคณิตศาสตร์ Optical Goniometer และรายการประเมินสำหรับโครงงานวิทยาศาสตร์</p>
+        </div>
+        <button id="btn-close-ioc" type="button" class="p-2 rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer" aria-label="ปิด">
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-6 overflow-y-auto space-y-5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+        <!-- Optical Goniometer Math -->
+        <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <h4 class="font-bold text-slate-900">1. สมการคณิตศาสตร์ของเครื่องวัดมุมข้อต่อด้วยแสง (Optical Goniometer)</h4>
+          <p>ระบบประมวลผลจุดข้อต่อ 33 จุดจาก MediaPipe BlazePose ในพิกัดหน้าจอแบบส่องกระจก <code>(sₓ = 1 - x, sᵧ = y)</code> และกรองสัญญาณสั่นด้วย <strong>Exponential Moving Average (EMA)</strong>:</p>
+          <div class="font-mono text-xs bg-slate-900 text-teal-300 p-3 rounded-lg overflow-x-auto space-y-1">
+            <div>Pₜ = α · P_raw + (1 - α) · Pₜ₋₁ &nbsp;&nbsp;(α = 0.35)</div>
+            <div>θ_tilt = atan2(y₂ - y₁, x₂ - x₁) × (180 / π) - θ_baseline</div>
+            <div>θ_joint = arccos( (v₁ · v₂) / (|v₁| · |v₂|) ) × (180 / π)</div>
+          </div>
+        </div>
+
+        <!-- IOC Checklist -->
+        <div>
+          <h4 class="font-bold text-slate-900 mb-2">2. รายการตรวจสอบความเที่ยงตรงเชิงเนื้อหาโดยผู้เชี่ยวชาญ (IOC Checklist)</h4>
+          <ul class="list-disc list-inside space-y-1 text-slate-600">
+            <li><strong>Biomechanical Alignment &amp; Anti-Cheat:</strong> เงื่อนไขตรวจจับป้องกันการบิดตัว หันหน้า หรือยกไหล่ตามในทั้ง 5 โซน (รวมถึงตรวจแกนความลึก Z ในท่าตัว W เพื่อเช็กไม่ให้ศอกยื่นมาด้านหน้า)</li>
+            <li><strong>Hybrid Guidance (External Kinematics + Internal Muscle Cue):</strong> แก้ข้อจำกัดของกล้อง 2 มิติที่วัดแรงเกร็งภายในไม่ได้ (เช่น การบีบสะบัก แรงกดฝ่ามือ หรือแรงดึงศอก) ด้วยแถบจุดโฟกัสกล้ามเนื้อและเสียงเตือนระหว่างค้างท่าในจอกล้อง</li>
+            <li><strong>Standard vs. Stiff Thresholds:</strong> ช่วงองศาเป้าหมายปลอดภัยและปรับลดได้ 5–8° สำหรับผู้ที่มีความตึงตัวสูง (ACSM, 2021)</li>
+          </ul>
+        </div>
+
+        <!-- Academic References -->
+        <div>
+          <h4 class="font-bold text-slate-900 mb-2">3. เอกสารวิชาการอ้างอิง (References)</h4>
+          <ul class="space-y-1.5 text-xs text-slate-600">
+            <li>• <strong>ACSM. (2021).</strong> <em>ACSM’s Guidelines for Exercise Testing and Prescription</em> (11th ed.). Wolters Kluwer.</li>
+            <li>• <strong>Bazarevsky, V., et al. (2020).</strong> <em>BlazePose: On-device Real-time Body Pose tracking.</em> arXiv:2006.10204 (Google Research).</li>
+            <li>• <strong>Farrar, J. T., et al. (2001).</strong> Clinical importance of changes in chronic pain intensity measured on an 11-point numerical pain rating scale. <em>Pain</em>, 94(2), 149–158.</li>
+            <li>• <strong>Hansraj, K. K. (2014).</strong> Assessment of stresses in the cervical spine caused by posture and position of the head. <em>Surgical Technology International</em>, 25, 277–279.</li>
+            <li>• <strong>Kendall, F. P., et al. (2005).</strong> <em>Muscles: Testing and Function with Posture and Pain</em> (5th ed.). Lippincott Williams &amp; Wilkins.</li>
+            <li>• <strong>Kisner, C., Colby, L. A., &amp; Borstad, J. (2017).</strong> <em>Therapeutic Exercise: Foundations and Techniques</em> (7th ed.). F.A. Davis.</li>
+            <li>• <strong>Page, P. (2012).</strong> Current concepts in muscle stretching for exercise and rehabilitation. <em>IJSPT</em>, 7(1), 109–119.</li>
+            <li>• <strong>กรมการแพทย์ (สถาบันสิรินธรเพื่อการฟื้นฟูสมรรถภาพทางการแพทย์แห่งชาติ)</strong> และ <strong>คณะกายภาพบำบัด มหาวิทยาลัยมหิดล</strong> — คู่มือการบริหารร่างกายป้องกันออฟฟิศซินโดรม.</li>
+          </ul>
+        </div>
+
+        <!-- Reset Triage for New Participant -->
+        <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs text-amber-900">
+            <strong>สำหรับเปลี่ยนผู้ทดสอบคนใหม่:</strong> ระบบจดจำการคัดกรองความเสี่ยงไว้รอบเดียว กดปุ่มนี้เพื่อเริ่มแบบคัดกรองใหม่สำหรับผู้ทดสอบคนถัดไป
+          </div>
+          <button id="btn-reset-triage-from-ioc" type="button" class="px-4 py-2 rounded-xl bg-white border border-amber-300 hover:bg-amber-100 text-amber-900 text-xs font-bold shrink-0 cursor-pointer">
+            รีเซ็ตแบบคัดกรอง (ผู้ทดสอบคนใหม่)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script>
+    /*************************************************************************
+     * 1. CONSTANTS, CLINICAL TRIAGE & 5-ZONE EXERCISE DEFINITIONS
+     *************************************************************************/
+    const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbx9xBbD4BMm23S55Kx44NDEjOX4oEpA-SvF5hefdUCT95T_epzNDYi7Tnq94G3_pA-OmQ/exec';
+    const GAS_URL_STORAGE_KEY = 'ergostretch_gas_url_v1';
+    const DATALOG_STORAGE_KEY = 'ergostretch_datalog_v1';
+    const PARTICIPANT_STORAGE_KEY = 'ergostretch_participant_v1';
+    const TRIAGE_STORAGE_KEY = 'ergostretch_triage_passed_v1';
+    const ADMIN_PIN_CODE = '1234';
+
+    const TRIAGE_QUESTIONS = [
+      {
+        id: 'radicular',
+        title: '1. อาการปวดร้าว ชา หรือเสียวแปลบลงแขน/มือ',
+        desc: 'ขณะนี้มีอาการปวดร้าวจากคอ/บ่าลงแขน ชาปลายนิ้ว หรือรู้สึกแขน/มืออ่อนแรงผิดปกติหรือไม่?'
+      },
+      {
+        id: 'trauma',
+        title: '2. การบาดเจ็บเฉียบพลันหรือเพิ่งผ่าตัด',
+        desc: 'เพิ่งประสบอุบัติเหตุกระแทกบริเวณคอ ไหล่ หลัง หรือเพิ่งผ่าตัด/กระดูกหักที่ยังไม่หายสนิทหรือไม่?'
+      },
+      {
+        id: 'dizziness',
+        title: '3. อาการเวียนศีรษะ หน้ามืด หรือบ้านหมุนเมื่อขยับคอ',
+        desc: 'มีอาการหน้ามืด ตาพร่า หรือเวียนศีรษะรุนแรงทุกครั้งที่เอียงหรือหันศีรษะหรือไม่?'
+      },
+      {
+        id: 'inflammation',
+        title: '4. อาการปวดอักเสบ บวม แดง ร้อนเฉียบพลัน',
+        desc: 'บริเวณคอ บ่า ไหล่ หรือข้อมือมีอาการบวม แดง ร้อน หรือปวดรุนแรงแม้ขณะนั่งพักเฉยๆ หรือไม่?'
+      }
+    ];
+
+    const EXERCISES = {
+      neck: {
+        id: 'neck',
+        zoneName: '1. คอ',
+        title: 'ท่าเอียงคอยืดกล้ามเนื้อข้างคอ',
+        engTitle: 'Seated Lateral Neck Stretch',
+        holdSeconds: 15,
+        caution: 'ห้ามกระชากศีรษะหรือเอียงจนเกิดอาการปวดแปลบ/ชาลงแขน หากรู้สึกเวียนศีรษะให้หยุดทันที',
+        science: {
+          muscles: '<strong>กล้ามเนื้อเป้าหมาย:</strong> <em>Upper Trapezius</em> และ <em>Levator Scapulae</em> ซึ่งเป็นมัดกล้ามเนื้อที่หดเกร็งสะสมจากการก้มมองหน้าจอหรือโน้ตบุ๊กเป็นเวลานาน',
+          biomechanics: '<strong>ชีวกลศาสตร์ (Hansraj, 2014):</strong> การก้มศีรษะ 45–60° เพิ่มแรงกดบนกระดูกคอสูงถึง 22–27 กก. การเอียงศีรษะด้านข้างพร้อมกดไหล่ตรงข้ามลงช่วยแยกจุดเกาะต้นและจุดเกาะปลายของ Upper Trapezius โดยไม่ให้ไหล่ยกชดเชย',
+          physiology: '<strong>สรีรวิทยาการยืด (ACSM, 2021; Page, 2012):</strong> การค้างท่า 15 วินาทีต่อข้างกระตุ้นการคลายความเค้นแบบยืดหยุ่นหนืด (Viscoelastic stress relaxation) ลดความตึงตัวของเส้นใยกล้ามเนื้ออย่างปลอดภัย'
+        },
+        rounds: [
+          {
+            side: 'right',
+            label: 'รอบที่ 1/2 • เอียงขวา (ยืดคอซ้าย)',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'นั่งตัวตรง หันหน้าตรงเข้ากล้อง ผ่อนคลายหัวไหล่ทั้งสองข้าง', hint: 'ปรับศีรษะและไหล่ให้ตรงแนวเพื่อ Calibrate ค่าฐาน' },
+              { shortLabel: 'เอียงคอขวา', poseKey: 'tilt', instruction: 'ค่อยๆ เอียงศีรษะไปทางขวา หันหน้าตรง และกดไหล่ซ้ายลงต่ำ', hint: 'เอียงหูขวาเข้าหาไหล่ขวาโดยไม่ยกไหล่ซ้ายตาม' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ กดไหล่ซ้ายลงต่ำและหายใจเข้าออกช้าๆ', hint: 'รักษาแนวหน้าตรงและไหล่ซ้ายไม่ยกขึ้น' }
+            ]
+          },
+          {
+            side: 'left',
+            label: 'รอบที่ 2/2 • เอียงซ้าย (ยืดคอขวา)',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'กลับมานั่งตัวตรง หันหน้าตรงเข้ากล้อง ผ่อนคลายหัวไหล่', hint: 'ตั้งศีรษะตรงเพื่อเริ่มรอบที่ 2' },
+              { shortLabel: 'เอียงคอซ้าย', poseKey: 'tilt', instruction: 'ค่อยๆ เอียงศีรษะไปทางซ้าย หันหน้าตรง และกดไหล่ขวาลงต่ำ', hint: 'เอียงหูซ้ายเข้าหาไหล่ซ้ายโดยไม่ยกไหล่ขวาตาม' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ กดไหล่ขวาลงต่ำและหายใจเข้าออกช้าๆ', hint: 'รักษาแนวหน้าตรงและไหล่ขวาไม่ยกขึ้น' }
+            ]
+          }
+        ]
+      },
+      shoulders: {
+        id: 'shoulders',
+        zoneName: '2. บ่า–ไหล่',
+        title: 'ท่าดึงแขนพาดลำตัวยืดหลังหัวไหล่',
+        engTitle: 'Cross-Body Shoulder Stretch',
+        holdSeconds: 15,
+        caution: 'ประคองบริเวณเหนือข้อศอกเบาๆ ห้ามกดทับข้อต่อศอกโดยตรง และห้ามบิดลำตัวหนีตามแรงดึง',
+        science: {
+          muscles: '<strong>กล้ามเนื้อเป้าหมาย:</strong> <em>Posterior Deltoid</em>, <em>Infraspinatus</em> และ <em>Rhomboids</em> ที่ตึงตัวจากการยื่นแขนพิมพ์คีย์บอร์ดและใช้เมาส์ต่อเนื่อง',
+          biomechanics: '<strong>ชีวกลศาสตร์:</strong> การพาดแขนข้ามแกนกลางลำตัวในระดับหัวไหล่ (Horizontal Adduction) ขณะล็อกลำตัวหันตรงเข้ากล้องช่วยยืดแคปซูลข้อไหล่ด้านหลังและป้องกันการชดเชยด้วยการหมุนลำตัว',
+          physiology: '<strong>สรีรวิทยาการยืด (ACSM, 2021):</strong> การค้างท่าคงที่ 15 วินาทีต่อข้างช่วยลดความตึงสะสมรอบข้อไหล่และเพิ่มความคล่องตัวของช่วงการเคลื่อนไหว'
+        },
+        rounds: [
+          {
+            side: 'right',
+            label: 'รอบที่ 1/2 • ยืดไหล่ขวา',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'นั่งตัวตรง หันอกตรงเข้ากล้อง ผ่อนคลายหัวไหล่ทั้งสองข้าง', hint: 'นั่งตัวตรงเพื่อ Calibrate แนวหัวไหล่' },
+              { shortLabel: 'ยกแขนขวา', poseKey: 'lift', instruction: 'ยกแขนขวาขึ้นมาด้านหน้าในระดับหน้าอก ไม่ยักไหล่ขึ้น', hint: 'ยกแขนขวาให้ข้อศอกอยู่ระดับอก' },
+              { shortLabel: 'พาดข้ามอก', poseKey: 'cross', instruction: 'พาดแขนขวาข้ามลำตัวไปทางซ้าย ใช้มือซ้ายประคองเหนือศอกเบาๆ', hint: 'หันอกตรงเข้ากล้อง ไม่บิดตัวตาม' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ ดึงแขนเข้าหาอกเบาๆ กดไหล่ขวาลงต่ำ', hint: 'รู้สึกตึงหลังหัวไหล่ขวา ไม่ยักไหล่ชิดหู' }
+            ]
+          },
+          {
+            side: 'left',
+            label: 'รอบที่ 2/2 • ยืดไหล่ซ้าย',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'ลดแขนลง นั่งตัวตรง หันอกตรงเข้ากล้อง', hint: 'ปรับไหล่เสมอกันก่อนเริ่มข้างซ้าย' },
+              { shortLabel: 'ยกแขนซ้าย', poseKey: 'lift', instruction: 'ยกแขนซ้ายขึ้นมาด้านหน้าในระดับหน้าอก ไม่ยักไหล่ขึ้น', hint: 'ยกแขนซ้ายให้ข้อศอกอยู่ระดับอก' },
+              { shortLabel: 'พาดข้ามอก', poseKey: 'cross', instruction: 'พาดแขนซ้ายข้ามลำตัวไปทางขวา ใช้มือขวาประคองเหนือศอกเบาๆ', hint: 'หันอกตรงเข้ากล้อง ไม่บิดตัวตาม' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ ดึงแขนเข้าหาอกเบาๆ กดไหล่ซ้ายลงต่ำ', hint: 'รู้สึกตึงหลังหัวไหล่ซ้าย ไม่ยักไหล่ชิดหู' }
+            ]
+          }
+        ]
+      },
+      chest: {
+        id: 'chest',
+        zoneName: '3. หน้าอก–สะบัก ★',
+        title: 'ท่าเปิดอกบีบสะบักรูปตัว W',
+        engTitle: 'Seated W-Stretch (Scapular Retraction)',
+        holdSeconds: 15,
+        caution: 'ห้ามแอ่นหลังส่วนล่างเกินไปหรือยักไหล่ชิดหู เน้นดึงศอกถอยหลังและบีบสะบักเข้าหากันอย่างนุ่มนวล',
+        science: {
+          muscles: '<strong>กล้ามเนื้อเป้าหมาย:</strong> ยืดคลาย <em>Pectoralis Major &amp; Minor</em> ด้านหน้า พร้อมกระตุ้น <em>Middle/Lower Trapezius</em> และ <em>Rhomboids</em> ด้านหลัง',
+          biomechanics: '<strong>ชีวกลศาสตร์ (Kendall et al., 2005):</strong> แก้ภาวะ <em>Upper Crossed Syndrome</em> (ไหล่ห่อ–อกหดสั้น) โดยระบบตรวจทั้งมุมข้อศอก ความกว้างศอก และ<strong>แกนความลึก Z</strong> เพื่อป้องกันการโกงท่าที่ปล่อยศอกยื่นมาด้านหน้า',
+          physiology: '<strong>สรีรวิทยาการยืด (Reciprocal Inhibition):</strong> การออกแรงบีบสะบักด้านหลังช่วยส่งสัญญาณประสาทให้กล้ามเนื้อหน้าอกด้านหน้าคลายตัวได้ลึกและมีประสิทธิภาพยิ่งขึ้น'
+        },
+        rounds: [
+          {
+            side: 'both',
+            label: 'รอบเดียว (สองข้างพร้อมกัน) • เปิดอกรูปตัว W',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'นั่งหลังตรง หันหน้าเข้ากล้อง ผ่อนคลายหัวไหล่ลงต่ำ', hint: 'นั่งตัวตรงเพื่อ Calibrate แนวไหล่และแกนลึก Z' },
+              { shortLabel: 'กางแขนตัว W', poseKey: 'wpose', instruction: 'กางข้อศอกออกกว้าง งอศอกยกฝ่ามือหันไปด้านหน้าเป็นรูปตัว W', hint: 'ดึงข้อศอกถอยหลัง บีบสะบักเข้าหากัน ไม่ยักไหล่' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ ดึงศอกไปด้านหลัง บีบสะบักและยืดอกขึ้นสบายๆ', hint: 'เปิดอกกว้าง หายใจลึก ไม่ปล่อยศอกยื่นมาด้านหน้า' }
+            ]
+          }
+        ]
+      },
+      upperback: {
+        id: 'upperback',
+        zoneName: '4. หลังบน–ข้างลำตัว',
+        title: 'ท่าชูแขนเอียงลำตัวยืดสีข้างและหลังบน',
+        engTitle: 'Seated Overhead Side Bend',
+        holdSeconds: 15,
+        caution: 'กดสะโพกทั้งสองข้างให้ติดเบาะเก้าอี้ตลอดเวลา ไม่กลั้นหายใจ และไม่เอียงจนเสียการทรงตัว',
+        science: {
+          muscles: '<strong>กล้ามเนื้อเป้าหมาย:</strong> <em>Latissimus Dorsi</em>, <em>Quadratus Lumborum</em> และกล้ามเนื้อระหว่างซี่โครง (<em>Intercostals</em>)',
+          biomechanics: '<strong>ชีวกลศาสตร์:</strong> การชูแขนเหนือศีรษะร่วมกับการเอียงลำตัวในระนาบด้านข้าง (Lateral Flexion) ช่วยคลายแรงกดอัดของกระดูกสันหลังส่วนอกและเปิดช่องซี่โครงที่หดแคบจากการนั่งห่อตัว',
+          physiology: '<strong>สรีรวิทยาการยืด (ACSM, 2021):</strong> การหายใจเข้าลึกขณะค้างท่า 15 วินาทีช่วยเสริมการยืดตัวของพังผืดด้านข้างลำตัวและกระตุ้นระบบประสาทพาราซิมพาเทติก'
+        },
+        rounds: [
+          {
+            side: 'right',
+            label: 'รอบที่ 1/2 • ชูแขนซ้าย เอียงขวา',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'นั่งหลังตรง กดสะโพกทั้งสองข้างติดเบาะเก้าอี้ให้มั่นคง', hint: 'นั่งตัวตรงเพื่อ Calibrate แนวกึ่งกลางลำตัว' },
+              { shortLabel: 'ชูแขนซ้าย', poseKey: 'raise', instruction: 'ชูแขนซ้ายขึ้นตรงเหนือศีรษะ แขนแนบใกล้ใบหู', hint: 'เหยียดแขนซ้ายขึ้นสูงเหนือศีรษะ' },
+              { shortLabel: 'เอียงตัวขวา', poseKey: 'bend', instruction: 'ค่อยๆ เอียงลำตัวไปทางขวา พร้อมยืดปลายมือซ้ายข้ามศีรษะ', hint: 'กดสะโพกซ้ายติดเก้าอี้ไว้ไม่ให้ลอยขึ้น' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ กดสะโพกซ้ายติดเบาะ รู้สึกตึงสีข้างซ้ายสบายๆ', hint: 'หายใจเข้าออกลึกๆ เปิดสีข้างค้างไว้' }
+            ]
+          },
+          {
+            side: 'left',
+            label: 'รอบที่ 2/2 • ชูแขนขวา เอียงซ้าย',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'ลดแขนลง กลับมานั่งหลังตรง กดสะโพกติดเก้าอี้ทั้งสองข้าง', hint: 'ปรับลำตัวตรงก่อนเริ่มข้างที่ 2' },
+              { shortLabel: 'ชูแขนขวา', poseKey: 'raise', instruction: 'ชูแขนขวาขึ้นตรงเหนือศีรษะ แขนแนบใกล้ใบหู', hint: 'เหยียดแขนขวาขึ้นสูงเหนือศีรษะ' },
+              { shortLabel: 'เอียงตัวซ้าย', poseKey: 'bend', instruction: 'ค่อยๆ เอียงลำตัวไปทางซ้าย พร้อมยืดปลายมือขวาข้ามศีรษะ', hint: 'กดสะโพกขวาติดเก้าอี้ไว้ไม่ให้ลอยขึ้น' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ กดสะโพกขวาติดเบาะ รู้สึกตึงสีข้างขวาสบายๆ', hint: 'หายใจเข้าออกลึกๆ เปิดสีข้างค้างไว้' }
+            ]
+          }
+        ]
+      },
+      wrists: {
+        id: 'wrists',
+        zoneName: '5. ข้อมือ–แขน',
+        title: 'ท่าประนมมือกดข้อมือยืดแขนท่อนล่าง',
+        engTitle: 'Prayer Wrist Flexor Stretch',
+        holdSeconds: 15,
+        caution: 'หากมีอาการชาแปลบคล้ายไฟช็อตบริเวณนิ้วโป้ง–นิ้วกลาง (Carpal Tunnel) ให้หยุดทันทีและไม่ฝืนกดข้อมือ',
+        science: {
+          muscles: '<strong>กล้ามเนื้อเป้าหมาย:</strong> กลุ่มกล้ามเนื้องอข้อมือและนิ้วมือ (<em>Wrist &amp; Finger Flexors</em>) และพังผืดฝ่ามือที่ใช้งานหนักจากการพิมพ์และจับเมาส์',
+          biomechanics: '<strong>ชีวกลศาสตร์:</strong> การประกบฝ่ามือและส้นมือชิดกันแล้วลดระดับลงจนแขนท่อนล่างขนานพื้นช่วยสร้างมุมเหยียดข้อมือ (Wrist Extension) อย่างสมมาตรทั้งสองข้างพร้อมกัน',
+          physiology: '<strong>สรีรวิทยาการยืด:</strong> การค้างท่า 15 วินาทีช่วยลดแรงตึงสะสมของปลอกเอ็นข้อมือและส่งเสริมการไหลเวียนเลือดบริเวณแขนท่อนล่าง'
+        },
+        rounds: [
+          {
+            side: 'both',
+            label: 'รอบเดียว (สองข้างพร้อมกัน) • ประนมมือกดข้อมือ',
+            steps: [
+              { shortLabel: 'นั่งตัวตรง', poseKey: 'neutral', instruction: 'นั่งตัวตรง ผ่อนคลายหัวไหล่ทั้งสองข้างลงต่ำ', hint: 'นั่งตัวตรงเพื่อ Calibrate แนวไหล่' },
+              { shortLabel: 'ประกบฝ่ามือ', poseKey: 'prayer', instruction: 'พนมมือประกบฝ่ามือและส้นมือชิดกันบริเวณกลางหน้าอก', hint: 'ยกมือทั้งสองข้างมาประนมชิดกันกลางอก' },
+              { shortLabel: 'กดมือลง', poseKey: 'press', instruction: 'ค่อยๆ กดฝ่ามือลงต่ำ กางข้อศอกออกจนแขนท่อนล่างขนานพื้น', hint: 'รักษาส้นมือประกบชิดกันและไม่ยักไหล่ขึ้น' },
+              { shortLabel: 'ค้างท่า 15 วิ', poseKey: 'hold', isHold: true, instruction: 'ค้างท่าไว้ ดันฝ่ามือเข้าหากันแน่น ผ่อนคลายหัวไหล่ลง', hint: 'รู้สึกตึงท้องแขนและข้อมือทั้งสองข้างสบายๆ' }
+            ]
+          }
+        ]
+      }
+    };
+
+    /*************************************************************************
+     * 2. GLOBAL APPLICATION STATE
+     *************************************************************************/
+    const state = {
+      currentStage: 'camera-gate',
+      triagePassed: false,
+      triageAnswers: {},
+      participantId: '',
+      currentZoneId: null,
+      currentRoundIndex: 0,
+      currentStepIndex: 0,
+      previewStepIdx: 0,
+      previewAutoPlay: true,
+      previewTimerId: null,
+      activeSciTab: 'muscles',
+      preNRS: 5,
+      postNRS: 5,
+      flexMode: 'standard',
+      mode: 'camera',
+      cameraRunning: false,
+      cameraStream: null,
+      poseInstance: null,
+      latestLandmarks: null,
+      smoothedPts: null,
+      isProcessingFrame: false,
+      animFrameId: null,
+      lastFrameTs: 0,
+      anchorCx: 0.5,
+      anchorCy: 0.48,
+      anchorSw: 0.26,
+      framingOk: false,
+      baseline: null,
+      stepConfirmTime: 0,
+      stepCelebrationUntil: 0,
+      graceTimer: 0,
+      remainingTime: 15,
+      isStepMatched: false,
+      inTransition: false,
+      completed: false,
+      validHoldTotal: 0,
+      totalElapsed: 0,
+      hasStartedHold: false,
+      metricSamples: [],
+      liveMetricVal: 0,
+      liveMetricUnit: '°',
+      liveTargetText: '-',
+      liveRules: [],
+      currentHint: '',
+      currentCorrection: '',
+      simProgress: 0,
+      simFault: false,
+      soundEnabled: true,
+      audioReady: false,
+      synth: null,
+      lastSpokenKey: '',
+      lastCorrectionSpokenTs: 0,
+      midHoldCueSpoken: false,
+      scienceMode: false,
+      adminUnlocked: false,
+      adminScienceEnabled: true,
+      adminSimEnabled: true,
+      currentRecordId: null,
+      clearConfirmPending: false
+    };
+
+    /*************************************************************************
+     * 3. AUDIO ENGINE (TONE.JS + THAI WEB SPEECH API) & MUSCLE CUES
+     *************************************************************************/
+    function initAudio() {
+      if (state.audioReady) return;
+      try {
+        if (typeof Tone !== 'undefined') {
+          Tone.start().catch(() => {});
+          state.synth = new Tone.Synth({
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.015, decay: 0.12, sustain: 0.1, release: 0.3 }
+          }).toDestination();
+        }
+        state.audioReady = true;
+      } catch (err) {}
+    }
+
+    function playChime(type) {
+      if (!state.soundEnabled || !state.synth) return;
+      try {
+        const now = Tone.now();
+        if (type === 'step_ok') {
+          state.synth.triggerAttackRelease('C5', '16n', now);
+          state.synth.triggerAttackRelease('E5', '16n', now + 0.11);
+        } else if (type === 'switch') {
+          state.synth.triggerAttackRelease('E5', '16n', now);
+          state.synth.triggerAttackRelease('G5', '8n', now + 0.13);
+        } else if (type === 'complete') {
+          state.synth.triggerAttackRelease('C5', '16n', now);
+          state.synth.triggerAttackRelease('E5', '16n', now + 0.11);
+          state.synth.triggerAttackRelease('G5', '16n', now + 0.22);
+          state.synth.triggerAttackRelease('C6', '4n', now + 0.34);
+        }
+      } catch (err) {}
+    }
+
+    function speakThai(text, dedupKey = '') {
+      if (!state.soundEnabled || !text) return;
+      if (dedupKey && state.lastSpokenKey === dedupKey) return;
+      if (dedupKey) state.lastSpokenKey = dedupKey;
+      try {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = 'th-TH';
+          utter.rate = 1.02;
+          utter.pitch = 1.0;
+          window.speechSynthesis.speak(utter);
+        }
+      } catch (err) {}
+    }
+
+    function getRoundMuscleCue(exId, side) {
+      if (exId === 'neck') {
+        const opp = side === 'right' ? 'ซ้าย' : 'ขวา';
+        return { short: `กดไหล่${opp}ลงต่ำ ห้ามยกไหล่ตาม`, voice: `กดไหล่${opp}ลงต่ำเบาๆ รู้สึกตึงข้างคอสบายๆ ครับ` };
+      }
+      if (exId === 'shoulders') {
+        const active = side === 'right' ? 'ขวา' : 'ซ้าย';
+        return { short: `กดไหล่${active}ลง ประคองเหนือศอกเบาๆ`, voice: `กดไหล่${active}ลงต่ำ ประคองเหนือศอกเบาๆ ไม่ยักไหล่ครับ` };
+      }
+      if (exId === 'chest') {
+        return { short: 'บีบสะบักด้านหลังเข้าหากัน เปิดอกกว้าง', voice: 'ออกแรงบีบสะบักด้านหลังเข้าหากันและดึงศอกไปด้านหลังครับ' };
+      }
+      if (exId === 'upperback') {
+        const hip = side === 'right' ? 'ซ้าย' : 'ขวา';
+        return { short: `กดสะโพก${hip}ติดเบาะเก้าอี้`, voice: `กดสะโพก${hip}ให้ติดเบาะเก้าอี้ไว้ เปิดสีข้างและหายใจลึกๆ ครับ` };
+      }
+      if (exId === 'wrists') {
+        return { short: 'ดันฝ่ามือและส้นมือเข้าหากันแน่น', voice: 'ออกแรงดันฝ่ามือและส้นมือเข้าหากันแน่น ผ่อนคลายหัวไหล่ครับ' };
+      }
+      return { short: 'หายใจเข้าออกช้าๆ ยืดพอตึงไม่ฝืนเจ็บ', voice: 'หายใจเข้าออกช้าๆ ยืดแค่พอตึงสบายๆ ครับ' };
+    }
+
+    /*************************************************************************
+     * 4. CAMERA PERMISSION & MEDIAPIPE POSE INITIALIZATION
+     *************************************************************************/
+    function updateCameraStatusUI() {
+      const dot = document.getElementById('header-cam-dot');
+      const txt = document.getElementById('header-cam-text');
+      const txtSm = document.getElementById('header-cam-text-sm');
+      const banner = document.getElementById('zones-camera-banner');
+      const overlay = document.getElementById('camera-overlay');
+      const gateBtnText = document.getElementById('btn-gate-grant-text');
+
+      if (state.cameraRunning) {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        if (txt) txt.textContent = 'กล้องพร้อมใช้งาน';
+        if (txtSm) txtSm.textContent = 'พร้อม';
+        if (banner) banner.classList.add('hidden');
+        if (overlay) overlay.classList.add('hidden');
+        if (gateBtnText) gateBtnText.textContent = '✓ เชื่อมต่อกล้องสำเร็จ กำลังเข้าสู่ระบบ...';
+      } else {
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        if (txt) txt.textContent = 'เปิดสิทธิ์กล้อง';
+        if (txtSm) txtSm.textContent = 'กล้อง';
+        if (banner) banner.classList.remove('hidden');
+        if (gateBtnText) gateBtnText.textContent = 'อนุญาตเปิดกล้องเพื่อเริ่มต้น';
+      }
+    }
+
+    async function requestCameraPermissionEarly(silent = false) {
+      const gateErr = document.getElementById('gate-cam-error');
+      const zonesErr = document.getElementById('zones-cam-error');
+      const overlayErr = document.getElementById('camera-error-box');
+      const gateBtn = document.getElementById('btn-gate-grant-cam');
+      const gateBtnText = document.getElementById('btn-gate-grant-text');
+
+      if (gateErr) gateErr.classList.add('hidden');
+      if (overlayErr) overlayErr.classList.add('hidden');
+
+      if (state.cameraRunning && state.cameraStream) {
+        updateCameraStatusUI();
+        return true;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const msg = 'เบราว์เซอร์นี้ไม่รองรับการเปิดกล้อง หรือไม่ได้เปิดผ่าน HTTPS กรุณาเปิดผ่าน Chrome / Safari';
+        if (!silent) {
+          if (gateErr) { gateErr.textContent = msg; gateErr.classList.remove('hidden'); }
+          if (zonesErr) zonesErr.textContent = msg;
+          if (overlayErr) { overlayErr.textContent = msg; overlayErr.classList.remove('hidden'); }
+        }
+        return false;
+      }
+
+      try {
+        if (gateBtn) gateBtn.disabled = true;
+        if (gateBtnText) gateBtnText.textContent = 'กำลังโหลด';
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        const video = document.getElementById('webcam-video');
+        video.srcObject = stream;
+        await video.play();
+
+        state.cameraStream = stream;
+        state.cameraRunning = true;
+
+        if (!state.poseInstance && typeof Pose !== 'undefined') {
+          const pose = new Pose({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+          });
+          pose.setOptions({
+            modelComplexity: 1,
+            smoothLandmarks: true,
+            enableSegmentation: false,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+          });
+          pose.onResults((results) => {
+            state.latestLandmarks = results.poseLandmarks || null;
+          });
+          state.poseInstance = pose;
+        }
+
+        updateCameraStatusUI();
+        return true;
+      } catch (err) {
+        state.cameraRunning = false;
+        const msg = 'ไม่สามารถเข้าถึงกล้องได้ กรุณากดอนุญาตสิทธิ์กล้องในเบราว์เซอร์ (หลีกเลี่ยงการเปิดผ่านแอป LINE/Facebook)';
+        if (!silent) {
+          if (gateErr) { gateErr.textContent = msg; gateErr.classList.remove('hidden'); }
+          if (zonesErr) zonesErr.textContent = msg;
+          if (overlayErr) { overlayErr.textContent = msg; overlayErr.classList.remove('hidden'); }
+        }
+        updateCameraStatusUI();
+        return false;
+      } finally {
+        if (gateBtn) gateBtn.disabled = false;
+      }
+    }
+
+    function proceedAfterCameraGate() {
+      if (state.triagePassed && state.participantId) {
+        syncParticipantUI();
+        showStage('zones');
+      } else {
+        showStage('triage');
+      }
+    }
+
+    /*************************************************************************
+     * 5. STAGE 1: SAFETY TRIAGE, PARTICIPANT ID, ADMIN MODE & STARTUP
+     *************************************************************************/
+    function syncParticipantUI() {
+      const pid = state.participantId || '';
+      const chip = document.getElementById('header-pid-chip');
+      const hBadge = document.getElementById('header-pid-badge');
+      const zLabel = document.getElementById('zones-pid-label');
+      const pBadge = document.getElementById('preview-pid-badge');
+      const sLabel = document.getElementById('summary-pid-label');
+
+      if (chip) {
+        chip.classList.toggle('hidden', !pid);
+        chip.classList.toggle('inline-flex', !!pid);
+      }
+      if (hBadge) hBadge.textContent = pid || 'P01';
+      if (zLabel) zLabel.textContent = pid || 'P01';
+      if (pBadge) pBadge.textContent = pid || 'P01';
+      if (sLabel) sLabel.textContent = pid || 'P01';
+    }
+
+    function syncAdminUI() {
+      const unlocked = state.adminUnlocked;
+      const banner = document.getElementById('admin-mode-banner');
+      const simTop = document.getElementById('btn-preview-start-sim');
+      const simBot = document.getElementById('btn-preview-start-sim-bottom');
+      const sciBtn = document.getElementById('btn-toggle-science');
+      const sciPanel = document.getElementById('science-telemetry-panel');
+      const sumCsv = document.getElementById('btn-summary-open-csv');
+
+      if (banner) banner.classList.toggle('hidden', !unlocked);
+      if (sumCsv) sumCsv.classList.toggle('hidden', !unlocked);
+
+      const showSim = unlocked && state.adminSimEnabled;
+      if (simTop) simTop.classList.toggle('hidden', !showSim);
+      if (simBot) simBot.classList.toggle('hidden', !showSim);
+
+      const showSci = unlocked && state.adminScienceEnabled;
+      if (sciBtn) {
+        sciBtn.classList.toggle('hidden', !showSci);
+        sciBtn.classList.toggle('inline-flex', showSci);
+      }
+      if (!showSci) {
+        state.scienceMode = false;
+        if (sciPanel) sciPanel.classList.add('hidden');
+      }
+    }
+
+    function renderTriageQuestions() {
+      const container = document.getElementById('triage-questions-list');
+      if (!container) return;
+
+      container.innerHTML = TRIAGE_QUESTIONS.map(q => {
+        const ans = state.triageAnswers[q.id];
+        const yesCls = ans === true
+          ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+          : 'bg-white hover:bg-rose-50 text-slate-700 border-slate-200';
+        const noCls = ans === false
+          ? 'bg-teal-600 text-white border-teal-600 shadow-sm'
+          : 'bg-white hover:bg-teal-50 text-slate-700 border-slate-200';
+        return `
+          <div class="p-4 rounded-xl bg-slate-50/80 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-0.5">
+              <div class="text-xs sm:text-sm font-bold text-slate-900">${q.title}</div>
+              <div class="text-xs text-slate-600 leading-relaxed">${q.desc}</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button type="button" onclick="setTriageAnswer('${q.id}', false)" class="px-4 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${noCls}">ไม่มี</button>
+              <button type="button" onclick="setTriageAnswer('${q.id}', true)" class="px-4 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${yesCls}">มีอาการ</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.setTriageAnswer = function(qId, hasSymptom) {
+      state.triageAnswers[qId] = hasSymptom;
+      document.getElementById('triage-incomplete-msg').classList.add('hidden');
+      renderTriageQuestions();
+    };
+
+    function evaluateTriage() {
+      const pidInput = document.getElementById('triage-pid-input');
+      const pid = (pidInput ? pidInput.value : '').trim();
+      const incompleteBox = document.getElementById('triage-incomplete-msg');
+      const incompleteText = document.getElementById('triage-incomplete-text');
+      const lockoutCard = document.getElementById('triage-lockout-card');
+
+      const allAnswered = TRIAGE_QUESTIONS.every(q => typeof state.triageAnswers[q.id] === 'boolean');
+      if (!pid || !allAnswered) {
+        if (incompleteText) {
+          incompleteText.textContent = !pid
+            ? 'กรุณากรอกชื่อ - สกุล ผู้ทดสอบ'
+            : 'กรุณาตอบคำถามคัดกรองความปลอดภัยให้ครบทั้ง 4 ข้อ';
+        }
+        if (incompleteBox) incompleteBox.classList.remove('hidden');
+        return;
+      }
+
+      if (incompleteBox) incompleteBox.classList.add('hidden');
+
+      const redFlags = TRIAGE_QUESTIONS.filter(q => state.triageAnswers[q.id] === true);
+      if (redFlags.length > 0) {
+        state.triagePassed = false;
+        const reasonsEl = document.getElementById('lockout-reasons');
+        if (reasonsEl) {
+          reasonsEl.innerHTML = `<div class="font-bold text-rose-800 mb-1">รายการความเสี่ยงที่ตรวจพบ:</div>` +
+            redFlags.map(f => `<div>• ${f.title}</div>`).join('');
+        }
+        if (lockoutCard) {
+          lockoutCard.classList.remove('hidden');
+          lockoutCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+        return;
+      }
+
+      if (lockoutCard) lockoutCard.classList.add('hidden');
+      state.participantId = pid;
+      state.triagePassed = true;
+      try {
+        localStorage.setItem(PARTICIPANT_STORAGE_KEY, pid);
+        localStorage.setItem(TRIAGE_STORAGE_KEY, '1');
+      } catch (err) {}
+
+      syncParticipantUI();
+      showStage('zones');
+    }
+
+    function startNewParticipant() {
+      state.participantId = '';
+      state.triagePassed = false;
+      state.triageAnswers = {};
+      try {
+        localStorage.removeItem(PARTICIPANT_STORAGE_KEY);
+        localStorage.removeItem(TRIAGE_STORAGE_KEY);
+      } catch (err) {}
+
+      const pidInput = document.getElementById('triage-pid-input');
+      if (pidInput) pidInput.value = '';
+      document.getElementById('triage-lockout-card').classList.add('hidden');
+      document.getElementById('triage-incomplete-msg').classList.add('hidden');
+      document.getElementById('admin-panel-modal').classList.add('hidden');
+      document.getElementById('ioc-modal').classList.add('hidden');
+      document.getElementById('switch-participant-modal').classList.add('hidden');
+
+      renderTriageQuestions();
+      syncParticipantUI();
+      showStage('triage');
+      setTimeout(() => { if (pidInput) pidInput.focus(); }, 100);
+    }
+
+    function initStartupFlow() {
+      try {
+        const savedPid = localStorage.getItem(PARTICIPANT_STORAGE_KEY) || '';
+        const savedTriage = localStorage.getItem(TRIAGE_STORAGE_KEY) === '1';
+        if (savedPid && savedTriage) {
+          state.participantId = savedPid;
+          state.triagePassed = true;
+        }
+      } catch (err) {}
+
+      syncParticipantUI();
+      updateCameraStatusUI();
+      showStage('camera-gate');
+    }
+
+    function handleBrandClick() {
+      if (state.currentStage === 'exercise') {
+        stopExerciseLoop();
+      }
+      if (!state.cameraRunning && !state.triagePassed) {
+        showStage('camera-gate');
+      } else if (state.triagePassed && state.participantId) {
+        showStage('zones');
+      } else {
+        showStage('triage');
+      }
+    }
+
+    function showStage(stageName) {
+      state.currentStage = stageName;
+      const stages = ['camera-gate', 'triage', 'zones', 'preview', 'exercise', 'summary'];
+      stages.forEach(name => {
+        const el = document.getElementById(`stage-${name}`);
+        if (el) el.classList.toggle('hidden', name !== stageName);
+      });
+
+      const isExercise = stageName === 'exercise';
+      const header = document.getElementById('main-header');
+      const adminBanner = document.getElementById('admin-mode-banner');
+      if (header) header.classList.toggle('hidden', isExercise);
+      if (adminBanner) adminBanner.classList.toggle('hidden', isExercise || !state.adminUnlocked);
+
+      if (stageName !== 'preview') {
+        stopPreviewAutoPlay();
+      }
+      if (!isExercise) {
+        stopExerciseLoop();
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    /*************************************************************************
+     * 6. STAGE 2 & 3: ZONE SELECTION, PREVIEW ANIMATION & PRE-TEST NRS
+     *************************************************************************/
+    function selectZone(zoneId) {
+      if (!EXERCISES[zoneId]) return;
+      state.currentZoneId = zoneId;
+      state.previewStepIdx = 0;
+      state.activeSciTab = 'muscles';
+      showStage('preview');
+      populatePreviewUI();
+      startPreviewAutoPlay();
+    }
+
+    function setFlexMode(mode) {
+      state.flexMode = mode === 'stiff' ? 'stiff' : 'standard';
+      const stdBtn = document.getElementById('btn-flex-standard');
+      const stiffBtn = document.getElementById('btn-flex-stiff');
+      const hudBadge = document.getElementById('hud-flex-badge');
+
+      if (stdBtn && stiffBtn) {
+        if (state.flexMode === 'standard') {
+          stdBtn.className = 'p-3 rounded-xl border-2 text-left transition cursor-pointer border-teal-600 bg-teal-50';
+          stdBtn.innerHTML = '<div class="text-xs font-bold text-teal-900">มาตรฐาน (Standard)</div><div class="text-[11px] text-teal-700 mt-0.5">เกณฑ์ช่วงองศาปกติ</div>';
+          stiffBtn.className = 'p-3 rounded-xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:bg-slate-50';
+          stiffBtn.innerHTML = '<div class="text-xs font-bold text-slate-800">ตึงมาก (Stiff)</div><div class="text-[11px] text-slate-500 mt-0.5">ลดเกณฑ์ลง ~5–8°</div>';
+        } else {
+          stdBtn.className = 'p-3 rounded-xl border-2 text-left transition cursor-pointer border-slate-200 bg-white hover:bg-slate-50';
+          stdBtn.innerHTML = '<div class="text-xs font-bold text-slate-800">มาตรฐาน (Standard)</div><div class="text-[11px] text-slate-500 mt-0.5">เกณฑ์ช่วงองศาปกติ</div>';
+          stiffBtn.className = 'p-3 rounded-xl border-2 text-left transition cursor-pointer border-teal-600 bg-teal-50';
+          stiffBtn.innerHTML = '<div class="text-xs font-bold text-teal-900">ตึงมาก (Stiff)</div><div class="text-[11px] text-teal-700 mt-0.5">ลดเกณฑ์ลง ~5–8°</div>';
+        }
+      }
+      if (hudBadge) {
+        hudBadge.textContent = state.flexMode === 'stiff' ? 'ตึงมาก (Stiff)' : 'มาตรฐาน';
+      }
+    }
+
+    function getNrsInfo(val) {
+      if (val === 0) return { text: 'ไม่ปวด/ไม่ตึงเลย (No Pain)', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200', badge: 'bg-emerald-100 text-emerald-800' };
+      if (val <= 3) return { text: 'ปวด/ตึงเล็กน้อย (Mild)', cls: 'bg-teal-50 text-teal-800 border-teal-200', badge: 'bg-teal-100 text-teal-800' };
+      if (val <= 6) return { text: 'ปวด/ตึงระดับปานกลาง (Moderate)', cls: 'bg-amber-50 text-amber-800 border-amber-200', badge: 'bg-amber-100 text-amber-800' };
+      return { text: 'ปวด/ตึงมาก (Severe — ควรยืดอย่างอ่อนโยน ห้ามฝืนเจ็บ)', cls: 'bg-rose-50 text-rose-800 border-rose-200', badge: 'bg-rose-100 text-rose-800' };
+    }
+
+    function renderPreNrsGrid() {
+      const grid = document.getElementById('pre-nrs-grid');
+      if (!grid) return;
+      grid.innerHTML = Array.from({ length: 11 }, (_, i) => {
+        const active = state.preNRS === i;
+        let activeCls = 'bg-teal-600 text-white border-teal-600 shadow-sm scale-105';
+        if (i >= 4 && i <= 6) activeCls = 'bg-amber-500 text-white border-amber-500 shadow-sm scale-105';
+        if (i >= 7) activeCls = 'bg-rose-600 text-white border-rose-600 shadow-sm scale-105';
+        const baseCls = active ? activeCls : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200';
+        return `<button type="button" onclick="setPreNRS(${i})" class="py-2 rounded-lg border text-xs font-mono font-bold transition cursor-pointer ${baseCls}">${i}</button>`;
+      }).join('');
+
+      const info = getNrsInfo(state.preNRS);
+      const badge = document.getElementById('pre-nrs-badge');
+      const desc = document.getElementById('pre-nrs-desc');
+      if (badge) {
+        badge.textContent = `ระดับ ${state.preNRS}`;
+        badge.className = `px-2 py-0.5 rounded-md text-xs font-bold ${info.badge}`;
+      }
+      if (desc) {
+        desc.textContent = info.text;
+        desc.className = `mt-2 text-xs font-semibold text-center py-1.5 px-3 rounded-lg border ${info.cls}`;
+      }
+    }
+
+    window.setPreNRS = function(val) {
+      state.preNRS = val;
+      renderPreNrsGrid();
+    };
+
+    function renderSciTab(tabKey) {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      state.activeSciTab = tabKey;
+      document.querySelectorAll('.sci-tab-btn').forEach(btn => {
+        const isActive = btn.dataset.sciTab === tabKey;
+        btn.className = isActive
+          ? 'sci-tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-teal-600 text-teal-700 cursor-pointer'
+          : 'sci-tab-btn px-3 py-2 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 cursor-pointer';
+      });
+      const content = document.getElementById('sci-tab-content');
+      if (content) content.innerHTML = ex.science[tabKey] || '';
+    }
+
+    function buildHumanPoseSVG(exId, poseKey, side = 'right', compact = false) {
+      const mirror = side === 'left';
+      const dir = mirror ? -1 : 1;
+      const wClass = compact ? 'w-24 sm:w-36 h-auto' : 'w-56 sm:w-64 h-auto';
+
+      let headRot = 0;
+      let torsoRot = 0;
+      let lShoulderY = 92, rShoulderY = 92;
+      let lArm = 'M 72 95 L 54 148 L 48 188';
+      let rArm = 'M 148 95 L 166 148 L 172 188';
+      let lHand = [48, 188], rHand = [172, 188];
+      let glowHtml = '';
+      let arrowHtml = '';
+
+      if (exId === 'neck') {
+        if (poseKey === 'tilt' || poseKey === 'hold') {
+          headRot = 24 * dir;
+          if (dir === 1) {
+            lShoulderY = 96;
+            glowHtml = `<ellipse cx="95" cy="84" rx="14" ry="8" fill="#ef4444" opacity="0.45" />`;
+            arrowHtml = `<path d="M 122 28 Q 145 35 152 58" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="154,64 145,55 157,53" fill="#0d9488" /><path d="M 66 94 L 66 116" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" /><polygon points="66,122 61,112 71,112" fill="#f59e0b" />`;
+          } else {
+            rShoulderY = 96;
+            glowHtml = `<ellipse cx="125" cy="84" rx="14" ry="8" fill="#ef4444" opacity="0.45" />`;
+            arrowHtml = `<path d="M 98 28 Q 75 35 68 58" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="66,64 75,55 63,53" fill="#0d9488" /><path d="M 154 94 L 154 116" fill="none" stroke="#f59e0b" stroke-width="3" stroke-linecap="round" /><polygon points="154,122 149,112 159,112" fill="#f59e0b" />`;
+          }
+        }
+      } else if (exId === 'shoulders') {
+        if (poseKey === 'lift') {
+          if (dir === 1) {
+            rArm = 'M 148 95 L 150 124 L 122 126'; rHand = [122, 126];
+          } else {
+            lArm = 'M 72 95 L 70 124 L 98 126'; lHand = [98, 126];
+          }
+        } else if (poseKey === 'cross' || poseKey === 'hold') {
+          if (dir === 1) {
+            rArm = 'M 148 96 L 106 112 L 66 112'; rHand = [66, 112];
+            lArm = 'M 72 96 L 68 134 L 96 116'; lHand = [96, 116];
+            glowHtml = `<circle cx="148" cy="100" r="14" fill="#ef4444" opacity="0.42" />`;
+            arrowHtml = `<path d="M 122 128 L 88 128" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="82,128 92,122 92,134" fill="#0d9488" />`;
+          } else {
+            lArm = 'M 72 96 L 114 112 L 154 112'; lHand = [154, 112];
+            rArm = 'M 148 96 L 152 134 L 124 116'; rHand = [124, 116];
+            glowHtml = `<circle cx="72" cy="100" r="14" fill="#ef4444" opacity="0.42" />`;
+            arrowHtml = `<path d="M 98 128 L 132 128" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="138,128 128,122 128,134" fill="#0d9488" />`;
+          }
+        }
+      } else if (exId === 'chest') {
+        if (poseKey === 'wpose' || poseKey === 'hold') {
+          lArm = 'M 72 96 L 38 118 L 30 68'; lHand = [30, 68];
+          rArm = 'M 148 96 L 182 118 L 190 68'; rHand = [190, 68];
+          glowHtml = `<ellipse cx="110" cy="112" rx="34" ry="15" fill="#ef4444" opacity="0.38" />`;
+          arrowHtml = `<path d="M 54 134 L 32 134" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="26,134 36,128 36,140" fill="#0d9488" /><path d="M 166 134 L 188 134" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="194,134 184,128 184,140" fill="#0d9488" />`;
+        }
+      } else if (exId === 'upperback') {
+        if (poseKey === 'raise') {
+          if (dir === 1) {
+            lArm = 'M 72 95 L 68 52 L 82 18'; lHand = [82, 18];
+          } else {
+            rArm = 'M 148 95 L 152 52 L 138 18'; rHand = [138, 18];
+          }
+        } else if (poseKey === 'bend' || poseKey === 'hold') {
+          torsoRot = 14 * dir;
+          if (dir === 1) {
+            lArm = 'M 72 95 L 74 44 L 122 18'; lHand = [122, 18];
+            rArm = 'M 148 95 L 166 144 L 160 184'; rHand = [160, 184];
+            glowHtml = `<ellipse cx="78" cy="146" rx="12" ry="30" fill="#ef4444" opacity="0.4" />`;
+            arrowHtml = `<path d="M 105 14 Q 142 16 158 40" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="162,46 151,40 162,34" fill="#0d9488" />`;
+          } else {
+            rArm = 'M 148 95 L 146 44 L 98 18'; rHand = [98, 18];
+            lArm = 'M 72 95 L 54 144 L 60 184'; lHand = [60, 184];
+            glowHtml = `<ellipse cx="142" cy="146" rx="12" ry="30" fill="#ef4444" opacity="0.4" />`;
+            arrowHtml = `<path d="M 115 14 Q 78 16 62 40" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="58,46 69,40 58,34" fill="#0d9488" />`;
+          }
+        }
+      } else if (exId === 'wrists') {
+        if (poseKey === 'prayer') {
+          lArm = 'M 72 96 L 64 142 L 106 116'; lHand = [106, 116];
+          rArm = 'M 148 96 L 156 142 L 114 116'; rHand = [114, 116];
+        } else if (poseKey === 'press' || poseKey === 'hold') {
+          lArm = 'M 72 96 L 48 148 L 105 148'; lHand = [105, 148];
+          rArm = 'M 148 96 L 172 148 L 115 148'; rHand = [115, 148];
+          glowHtml = `<ellipse cx="110" cy="150" rx="22" ry="10" fill="#ef4444" opacity="0.45" />`;
+          arrowHtml = `<path d="M 110 120 L 110 142" fill="none" stroke="#0d9488" stroke-width="3.2" stroke-linecap="round" /><polygon points="110,148 104,138 116,138" fill="#0d9488" />`;
+        }
+      }
+
+      return `
+        <svg viewBox="0 0 220 215" class="${wClass} select-none" aria-hidden="true">
+          <defs>
+            <linearGradient id="pSkin_${exId}_${poseKey}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#fde8d4" />
+              <stop offset="100%" stop-color="#f5cba7" />
+            </linearGradient>
+            <linearGradient id="pShirt_${exId}_${poseKey}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#e0f2fe" />
+              <stop offset="100%" stop-color="#bae6fd" />
+            </linearGradient>
+          </defs>
+          <!-- Chair seat hint -->
+          <rect x="44" y="192" width="132" height="10" rx="5" fill="#cbd5e1" />
+          <g transform="rotate(${torsoRot} 110 185)">
+            <!-- Torso -->
+            <path d="M 72 ${lShoulderY} C 82 86, 138 86, 148 ${rShoulderY} L 144 192 L 76 192 Z"
+                  fill="url(#pShirt_${exId}_${poseKey})" stroke="#475569" stroke-width="2" stroke-linejoin="round" />
+            <!-- Target Muscle Glow -->
+            ${glowHtml}
+            <!-- Neck & Head -->
+            <g transform="rotate(${headRot} 110 84)">
+              <rect x="101" y="68" width="18" height="22" rx="6" fill="url(#pSkin_${exId}_${poseKey})" stroke="#475569" stroke-width="1.6" />
+              <ellipse cx="110" cy="49" rx="20" ry="24" fill="url(#pSkin_${exId}_${poseKey})" stroke="#475569" stroke-width="2" />
+              <path d="M 90 45 C 91 22, 129 22, 130 45 C 122 36, 98 36, 90 45 Z" fill="#334155" />
+              <circle cx="103" cy="50" r="2.2" fill="#334155" />
+              <circle cx="117" cy="50" r="2.2" fill="#334155" />
+              <path d="M 105 59 Q 110 63 115 59" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linecap="round" />
+            </g>
+            <!-- Arms -->
+            <path d="${lArm}" fill="none" stroke="#0f766e" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" />
+            <path d="${rArm}" fill="none" stroke="#0f766e" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" />
+            <path d="${lArm}" fill="none" stroke="#475569" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${rArm}" fill="none" stroke="#475569" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${lArm}" fill="none" stroke="#fde8d4" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${rArm}" fill="none" stroke="#fde8d4" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- Hands -->
+            <circle cx="${lHand[0]}" cy="${lHand[1]}" r="6.5" fill="#fde8d4" stroke="#475569" stroke-width="1.8" />
+            <circle cx="${rHand[0]}" cy="${rHand[1]}" r="6.5" fill="#fde8d4" stroke="#475569" stroke-width="1.8" />
+          </g>
+          ${arrowHtml}
+        </svg>
+      `;
+    }
+
+    function renderPreviewStep(stepIdx) {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      const round = ex.rounds[0];
+      const safeIdx = stepIdx % round.steps.length;
+      state.previewStepIdx = safeIdx;
+      const step = round.steps[safeIdx];
+
+      const lbl = document.getElementById('prev-anim-step-label');
+      const diag = document.getElementById('preview-diagram-container');
+      const cap = document.getElementById('prev-anim-caption');
+      const list = document.getElementById('prev-steps-list');
+
+      if (lbl) lbl.textContent = `ขั้นที่ ${safeIdx + 1}/${round.steps.length} • ${step.shortLabel}`;
+      if (diag) diag.innerHTML = buildHumanPoseSVG(ex.id, step.poseKey, round.side, false);
+      if (cap) cap.textContent = step.instruction;
+
+      if (list) {
+        list.innerHTML = round.steps.map((s, idx) => {
+          const active = idx === safeIdx;
+          const cls = active
+            ? 'bg-teal-50 border-teal-400 text-teal-950 font-semibold shadow-xs'
+            : 'bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-slate-100';
+          const numCls = active ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-700';
+          return `
+            <li onclick="selectPreviewStep(${idx})" class="p-2.5 rounded-xl border flex items-center gap-2.5 cursor-pointer transition ${cls}">
+              <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${numCls}">${idx + 1}</span>
+              <span class="leading-snug">${s.instruction}</span>
+            </li>
+          `;
+        }).join('');
+      }
+    }
+
+    window.selectPreviewStep = function(idx) {
+      state.previewAutoPlay = false;
+      stopPreviewAutoPlay();
+      const btn = document.getElementById('btn-preview-toggle-auto');
+      if (btn) btn.textContent = 'เล่นวนต่อ';
+      renderPreviewStep(idx);
+    };
+
+    function startPreviewAutoPlay() {
+      stopPreviewAutoPlay();
+      state.previewAutoPlay = true;
+      const btn = document.getElementById('btn-preview-toggle-auto');
+      if (btn) btn.textContent = 'หยุดเล่นวน';
+      renderPreviewStep(state.previewStepIdx);
+      state.previewTimerId = setInterval(() => {
+        if (!state.previewAutoPlay || state.currentStage !== 'preview') return;
+        const ex = EXERCISES[state.currentZoneId];
+        if (!ex) return;
+        renderPreviewStep((state.previewStepIdx + 1) % ex.rounds[0].steps.length);
+      }, 2400);
+    }
+
+    function stopPreviewAutoPlay() {
+      if (state.previewTimerId) {
+        clearInterval(state.previewTimerId);
+        state.previewTimerId = null;
+      }
+    }
+
+    function populatePreviewUI() {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      document.getElementById('prev-zone-badge').textContent = ex.zoneName;
+      document.getElementById('prev-title').textContent = `${ex.title} (${ex.engTitle})`;
+      document.getElementById('prev-caution-text').textContent = ex.caution;
+      syncParticipantUI();
+      setFlexMode(state.flexMode);
+      renderPreNrsGrid();
+      renderSciTab(state.activeSciTab || 'muscles');
+      renderPreviewStep(0);
+    }
+
+    /*************************************************************************
+     * 7. STAGE 4: EXERCISE SESSION, POSE EVALUATION, GHOST GUIDE & CANVAS HUD
+     *************************************************************************/
+    function launchExerciseSession(mode) {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      initAudio();
+
+      state.mode = mode === 'sim' ? 'sim' : 'camera';
+      state.currentRoundIndex = 0;
+      state.validHoldTotal = 0;
+      state.totalElapsed = 0;
+      state.metricSamples = [];
+      state.completed = false;
+      state.inTransition = false;
+      state.currentRecordId = null;
+      state.smoothedPts = null;
+      state.simProgress = 0;
+      state.simFault = false;
+
+      showStage('exercise');
+      syncAdminUI();
+
+      document.getElementById('ex-zone-badge').textContent = ex.zoneName;
+      document.getElementById('ex-title').textContent = ex.title;
+      document.getElementById('hud-flex-badge').textContent = state.flexMode === 'stiff' ? 'ตึงมาก (Stiff)' : 'มาตรฐาน';
+
+      const simPanel = document.getElementById('sim-controls-panel');
+      const camOverlay = document.getElementById('camera-overlay');
+      document.getElementById('sim-progress-slider').value = 0;
+      document.getElementById('sim-progress-readout').textContent = '0%';
+      document.getElementById('sim-fault-toggle').checked = false;
+
+      if (state.mode === 'sim') {
+        simPanel.classList.remove('hidden');
+        camOverlay.classList.add('hidden');
+      } else {
+        simPanel.classList.add('hidden');
+        if (!state.cameraRunning) {
+          camOverlay.classList.remove('hidden');
+          requestCameraPermissionEarly(false);
+        } else {
+          camOverlay.classList.add('hidden');
+        }
+      }
+
+      resetExerciseMetrics(true);
+      resizeCanvas();
+      startExerciseLoop();
+    }
+
+    function resetExerciseMetrics(isFullReset = false) {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      if (isFullReset) {
+        state.currentRoundIndex = 0;
+        state.validHoldTotal = 0;
+        state.totalElapsed = 0;
+        state.metricSamples = [];
+      }
+      const round = ex.rounds[state.currentRoundIndex];
+      state.currentStepIndex = 0;
+      state.baseline = null;
+      state.stepConfirmTime = 0;
+      state.stepCelebrationUntil = 0;
+      state.graceTimer = 0;
+      state.remainingTime = ex.holdSeconds;
+      state.isStepMatched = false;
+      state.inTransition = false;
+      state.hasStartedHold = false;
+      state.midHoldCueSpoken = false;
+      state.lastSpokenKey = '';
+
+      document.getElementById('transition-overlay').classList.add('hidden');
+      document.getElementById('step-success-overlay').classList.add('hidden');
+      document.getElementById('coaching-pill-wrap').classList.add('hidden');
+      document.getElementById('hud-side-label').textContent = round.label;
+      updateStepHUD();
+      speakThai(round.steps[0].instruction, `step_${state.currentRoundIndex}_0`);
+    }
+
+    function updateStepHUD() {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      const round = ex.rounds[state.currentRoundIndex];
+      const step = round.steps[state.currentStepIndex];
+
+      // Step Pills
+      const pillsEl = document.getElementById('step-pills-container');
+      if (pillsEl) {
+        pillsEl.innerHTML = round.steps.map((s, idx) => {
+          let cls = 'bg-white/15 text-slate-300 border-white/15';
+          let prefix = `${idx + 1}.`;
+          if (idx < state.currentStepIndex) {
+            cls = 'bg-emerald-500/85 text-slate-950 border-emerald-300 font-extrabold';
+            prefix = '✓';
+          } else if (idx === state.currentStepIndex) {
+            cls = 'bg-teal-400 text-slate-950 border-white font-extrabold shadow';
+          }
+          return `<div class="flex-1 px-2 py-1 rounded-lg border text-[11px] sm:text-xs text-center truncate ${cls}">${prefix} ${s.shortLabel}</div>`;
+        }).join('');
+      }
+
+      document.getElementById('step-status-icon').textContent = step.isHold ? '⏱' : String(state.currentStepIndex + 1);
+      document.getElementById('step-banner-sub').textContent = `ขั้นที่ ${state.currentStepIndex + 1}/${round.steps.length} • ${step.shortLabel}`;
+      document.getElementById('step-banner-main').textContent = step.instruction;
+      document.getElementById('hud-human-ref-label').textContent = step.shortLabel;
+      document.getElementById('hud-human-ref-svg').innerHTML = buildHumanPoseSVG(ex.id, step.poseKey, round.side, true);
+
+      const holdBox = document.getElementById('hold-timer-box');
+      if (holdBox) holdBox.classList.toggle('hidden', !step.isHold);
+    }
+
+    function resizeCanvas() {
+      const wrapper = document.getElementById('canvas-wrapper');
+      const canvas = document.getElementById('pose-canvas');
+      if (!wrapper || !canvas) return;
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        canvas.width = Math.round(rect.width);
+        canvas.height = Math.round(rect.height);
+      }
+    }
+
+    function startExerciseLoop() {
+      stopExerciseLoop();
+      state.lastFrameTs = performance.now();
+      const tick = (now) => {
+        if (state.currentStage !== 'exercise') return;
+        const dt = Math.min(0.12, Math.max(0.008, (now - state.lastFrameTs) / 1000));
+        state.lastFrameTs = now;
+        renderExerciseFrame(now, dt);
+        state.animFrameId = requestAnimationFrame(tick);
+      };
+      state.animFrameId = requestAnimationFrame(tick);
+    }
+
+    function stopExerciseLoop() {
+      if (state.animFrameId) {
+        cancelAnimationFrame(state.animFrameId);
+        state.animFrameId = null;
+      }
+    }
+
+    // Helper math for Optical Goniometer
+    function calcAngle2D(a, b, c) {
+      const v1x = a.x - b.x, v1y = a.y - b.y;
+      const v2x = c.x - b.x, v2y = c.y - b.y;
+      const m1 = Math.hypot(v1x, v1y);
+      const m2 = Math.hypot(v2x, v2y);
+      if (m1 < 1e-5 || m2 < 1e-5) return 0;
+      const cos = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (m1 * m2)));
+      return Math.acos(cos) * (180 / Math.PI);
+    }
+
+    function getMirroredSmoothedPoints(rawLms) {
+      if (!rawLms || rawLms.length < 25) return null;
+      const alpha = 0.35;
+      if (!state.smoothedPts) {
+        state.smoothedPts = rawLms.map(p => ({ x: 1 - p.x, y: p.y, z: p.z || 0, v: p.visibility ?? 1 }));
+        return state.smoothedPts;
+      }
+      for (let i = 0; i < rawLms.length; i++) {
+        const rx = 1 - rawLms[i].x;
+        const ry = rawLms[i].y;
+        const rz = rawLms[i].z || 0;
+        const rv = rawLms[i].visibility ?? 1;
+        const prev = state.smoothedPts[i];
+        prev.x = alpha * rx + (1 - alpha) * prev.x;
+        prev.y = alpha * ry + (1 - alpha) * prev.y;
+        prev.z = alpha * rz + (1 - alpha) * prev.z;
+        prev.v = rv;
+      }
+      return state.smoothedPts;
+    }
+
+    function buildSimulatedPoints(exId, side, poseKey, progressPct, injectFault) {
+      const p = progressPct / 100;
+      const dir = side === 'left' ? -1 : 1;
+      const pts = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, v: 1 }));
+      const cx = 0.5, sy = 0.48, sw = 0.24;
+
+      // Default neutral upper body in screen space (left side of screen = user's right side when mirrored)
+      pts[0] = { x: cx, y: sy - 0.19, z: -0.04, v: 1 };          // Nose
+      pts[7] = { x: cx + 0.05, y: sy - 0.19, z: 0, v: 1 };      // Left ear
+      pts[8] = { x: cx - 0.05, y: sy - 0.19, z: 0, v: 1 };      // Right ear
+      pts[11] = { x: cx + sw / 2, y: sy, z: 0, v: 1 };          // Left shoulder (viewer right)
+      pts[12] = { x: cx - sw / 2, y: sy, z: 0, v: 1 };          // Right shoulder (viewer left)
+      pts[13] = { x: cx + sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Left elbow
+      pts[14] = { x: cx - sw * 0.65, y: sy + 0.19, z: 0, v: 1 };// Right elbow
+      pts[15] = { x: cx + sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Left wrist
+      pts[16] = { x: cx - sw * 0.72, y: sy + 0.34, z: 0, v: 1 };// Right wrist
+      pts[23] = { x: cx + sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Left hip
+      pts[24] = { x: cx - sw * 0.42, y: sy + 0.38, z: 0, v: 1 };// Right hip
+
+      if (poseKey === 'neutral') {
+        if (injectFault) {
+          pts[0].x += 0.12;
+          pts[11].y -= 0.07;
+        }
+        return pts;
+      }
+
+      if (exId === 'neck') {
+        const angRad = ((30 * p) * Math.PI) / 180;
+        const neckLen = 0.19;
+        // Mirrored: user tilts right -> moves toward viewer's right (+x) or viewer's left (-x)?
+        // Keep mirrored intuitive: screen right (+x) when dir === 1
+        pts[0].x = cx + Math.sin(angRad) * neckLen * dir;
+        pts[0].y = sy - Math.cos(angRad) * neckLen;
+        if (injectFault) {
+          if (dir === 1) pts[12].y -= 0.07;
+          else pts[11].y -= 0.07;
+        }
+      } else if (exId === 'shoulders') {
+        if (poseKey === 'lift') {
+          if (dir === 1) {
+            pts[14] = { x: cx - sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
+            pts[16] = { x: cx - sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
+          } else {
+            pts[13] = { x: cx + sw * 0.45, y: sy + 0.04 * (1 - p), z: -0.05, v: 1 };
+            pts[15] = { x: cx + sw * 0.25, y: sy + 0.02, z: -0.08, v: 1 };
+          }
+        } else {
+          if (dir === 1) {
+            pts[14] = { x: cx - sw * 0.5 + sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
+            pts[16] = { x: cx - sw * 0.35 + sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
+            if (injectFault) pts[12].y -= 0.08;
+          } else {
+            pts[13] = { x: cx + sw * 0.5 - sw * 0.65 * p, y: sy + 0.04, z: -0.04, v: 1 };
+            pts[15] = { x: cx + sw * 0.35 - sw * 0.95 * p, y: sy + 0.03, z: -0.06, v: 1 };
+            if (injectFault) pts[11].y -= 0.08;
+          }
+        }
+      } else if (exId === 'chest') {
+        // W-Stretch: elbows wide & bent ~92 deg, wrists up, elbows pulled back (z >= shoulder.z)
+        pts[13] = { x: cx + sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
+        pts[14] = { x: cx - sw * (0.65 + 0.48 * p), y: sy + 0.14 - 0.06 * p, z: injectFault ? -0.18 : 0.04, v: 1 };
+        pts[15] = { x: cx + sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
+        pts[16] = { x: cx - sw * (0.72 + 0.52 * p), y: sy + 0.22 - 0.34 * p, z: 0.02, v: 1 };
+      } else if (exId === 'upperback') {
+        if (poseKey === 'raise') {
+          if (dir === 1) {
+            pts[13] = { x: cx + sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
+            pts[15] = { x: cx + sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
+          } else {
+            pts[14] = { x: cx - sw * 0.55, y: sy - 0.14 * p, z: 0, v: 1 };
+            pts[16] = { x: cx - sw * 0.45, y: sy - 0.32 * p, z: 0, v: 1 };
+          }
+        } else {
+          const bend = (injectFault ? 4 : 20 * p) * dir;
+          const rad = (bend * Math.PI) / 180;
+          pts[0].x = cx + Math.sin(rad) * 0.22;
+          pts[11].y = sy - Math.sin(rad) * 0.12;
+          pts[12].y = sy + Math.sin(rad) * 0.12;
+          if (dir === 1) {
+            pts[13] = { x: cx + sw * 0.45 - 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
+            pts[15] = { x: cx + sw * 0.22 - 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
+          } else {
+            pts[14] = { x: cx - sw * 0.45 + 0.05 * p, y: sy - 0.16, z: 0, v: 1 };
+            pts[16] = { x: cx - sw * 0.22 + 0.12 * p, y: sy - 0.31, z: 0, v: 1 };
+          }
+        }
+      } else if (exId === 'wrists') {
+        if (poseKey === 'prayer') {
+          pts[13] = { x: cx + sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
+          pts[14] = { x: cx - sw * 0.68, y: sy + 0.16, z: -0.04, v: 1 };
+          pts[15] = { x: cx + 0.03 + 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
+          pts[16] = { x: cx - 0.03 - 0.12 * (1 - p), y: sy + 0.08, z: -0.08, v: 1 };
+        } else {
+          const dropY = injectFault ? sy + 0.02 : sy + 0.06 + 0.13 * p;
+          pts[13] = { x: cx + sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
+          pts[14] = { x: cx - sw * 0.85, y: sy + 0.19, z: -0.04, v: 1 };
+          pts[15] = { x: cx + 0.025, y: dropY, z: -0.08, v: 1 };
+          pts[16] = { x: cx - 0.025, y: dropY, z: -0.08, v: 1 };
+        }
+      }
+      return pts;
+    }
+
+    function evaluateCurrentStep(pts) {
+      const ex = EXERCISES[state.currentZoneId];
+      const round = ex.rounds[state.currentRoundIndex];
+      const step = round.steps[state.currentStepIndex];
+      const isStiff = state.flexMode === 'stiff';
+
+      const nose = pts[0], lSh = pts[11], rSh = pts[12];
+      const lEl = pts[13], rEl = pts[14], lWr = pts[15], rWr = pts[16];
+
+      const shMidX = (lSh.x + rSh.x) / 2;
+      const shMidY = (lSh.y + rSh.y) / 2;
+      const shWidth = Math.max(0.08, Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y));
+
+      // Auto-Framing Check (Camera mode)
+      const framingOk = state.mode === 'sim' || (
+        (nose.v > 0.45 && lSh.v > 0.45 && rSh.v > 0.45) &&
+        shWidth >= 0.12 && shWidth <= 0.62 &&
+        shMidY >= 0.22 && shMidY <= 0.84
+      );
+      state.framingOk = framingOk;
+      if (!framingOk) {
+        return {
+          matched: false,
+          metric: 0,
+          unit: '°',
+          targetText: 'จัดระยะ',
+          hint: 'ถอยหลังเล็กน้อยให้เห็นศีรษะและไหล่ทั้งสองข้างชัดเจน',
+          correction: 'ถอยหลังอีกนิดเพื่อให้กล้องเห็นช่วงไหล่และศอกครบ',
+          rules: [{ label: 'ระยะกล้อง (Auto-Framing)', ok: false }]
+        };
+      }
+
+      // Update anchor smoothly for ghost silhouette
+      state.anchorCx = 0.2 * shMidX + 0.8 * state.anchorCx;
+      state.anchorCy = 0.2 * shMidY + 0.8 * state.anchorCy;
+      state.anchorSw = 0.2 * shWidth + 0.8 * state.anchorSw;
+
+      const headTiltDeg = Math.atan2(nose.x - shMidX, -(nose.y - shMidY)) * (180 / Math.PI);
+      const shoulderSlopeDeg = Math.abs(Math.atan2(lSh.y - rSh.y, lSh.x - rSh.x) * (180 / Math.PI));
+      const shoulderDiffNorm = Math.abs(lSh.y - rSh.y) / shWidth;
+
+      // Step 1: Neutral Baseline Calibration
+      if (step.poseKey === 'neutral') {
+        const headStraight = Math.abs(headTiltDeg) <= 13;
+        const shLevel = shoulderDiffNorm <= 0.22;
+        const ok = headStraight && shLevel;
+        if (ok) {
+          state.baseline = {
+            headTiltDeg,
+            shMidY,
+            shWidth,
+            lShY: lSh.y,
+            rShY: rSh.y,
+            shAvgZ: ((lSh.z || 0) + (rSh.z || 0)) / 2
+          };
+        }
+        return {
+          matched: ok,
+          metric: Math.round(Math.abs(headTiltDeg)),
+          unit: '°',
+          targetText: '≤ 13°',
+          hint: ok ? 'ตำแหน่งตั้งตรงดีมาก! กำลังล็อกค่าฐาน...' : 'นั่งตัวตรง มองตรงเข้ากล้อง และผ่อนคลายหัวไหล่เสมอกัน',
+          correction: !shLevel ? 'ปรับหัวไหล่ทั้งสองข้างให้เสมอกัน' : (!headStraight ? 'ตั้งศีรษะให้ตรงก่อนเริ่ม' : ''),
+          rules: [
+            { label: 'ศีรษะตั้งตรง (≤ 13°)', ok: headStraight },
+            { label: 'แนวหัวไหล่สมดุล', ok: shLevel }
+          ]
+        };
+      }
+
+      const baseHead = state.baseline ? state.baseline.headTiltDeg : 0;
+
+      // 1. NECK
+      if (ex.id === 'neck') {
+        const relTilt = Math.abs(headTiltDeg - baseHead);
+        const minDeg = isStiff ? 15 : 21;
+        const maxDeg = isStiff ? 42 : 48;
+        const angleOk = relTilt >= minDeg && relTilt <= maxDeg;
+        const antiShrugOk = shoulderDiffNorm <= 0.24;
+        const matched = angleOk && antiShrugOk;
+        let correction = '';
+        if (!antiShrugOk) correction = 'อย่าเอียงตัวหรือยกไหล่ตาม กดไหล่ตรงข้ามลงต่ำ';
+        else if (relTilt > maxDeg) correction = 'เอียงคอมากเกินไป ค่อยๆ ผ่อนกลับมาเล็กน้อย';
+        else if (relTilt < minDeg) correction = 'ค่อยๆ เอียงศีรษะเพิ่มอีกเล็กน้อยจนรู้สึกตึงพอดี';
+
+        return {
+          matched,
+          metric: Math.round(relTilt),
+          unit: '°',
+          targetText: `${minDeg}–${maxDeg}°`,
+          hint: matched ? getRoundMuscleCue('neck', round.side).short : step.hint,
+          correction,
+          rules: [
+            { label: `มุมเอียงคอ (${minDeg}–${maxDeg}°)`, ok: angleOk },
+            { label: 'กันยกไหล่ตาม (Anti-Cheat)', ok: antiShrugOk }
+          ]
+        };
+      }
+
+      // 2. SHOULDERS (Cross-body)
+      if (ex.id === 'shoulders') {
+        const activeEl = round.side === 'right' ? rEl : lEl;
+        const activeWr = round.side === 'right' ? rWr : lWr;
+        const activeSh = round.side === 'right' ? rSh : lSh;
+        const elHeightOk = Math.abs(activeEl.y - activeSh.y) <= shWidth * 0.65;
+        const antiShrugOk = shoulderDiffNorm <= 0.25;
+
+        if (step.poseKey === 'lift') {
+          const lifted = activeEl.y < activeSh.y + shWidth * 0.48;
+          return {
+            matched: lifted && antiShrugOk,
+            metric: Math.round((1 - (activeEl.y - activeSh.y) / shWidth) * 100),
+            unit: '%',
+            targetText: 'ระดับอก',
+            hint: lifted ? 'ยกแขนได้ดี! เตรียมพาดแขนข้ามลำตัว' : 'ยกแขนขึ้นมาด้านหน้าระดับอก',
+            correction: !antiShrugOk ? 'อย่ายักไหล่ขึ้นชิดหู' : '',
+            rules: [
+              { label: 'ยกแขนระดับหน้าอก', ok: lifted },
+              { label: 'ไม่ยักหัวไหล่', ok: antiShrugOk }
+            ]
+          };
+        }
+
+        // Cross-body check: wrist crosses centerline toward opposite side
+        const crossDist = round.side === 'right'
+          ? (activeWr.x - shMidX) / shWidth
+          : (shMidX - activeWr.x) / shWidth;
+        const minCross = isStiff ? 0.05 : 0.16;
+        const crossOk = crossDist >= minCross;
+        const matched = crossOk && elHeightOk && antiShrugOk;
+        let correction = '';
+        if (!antiShrugOk) correction = 'กดหัวไหล่ลง อย่ายักไหล่ชิดหู';
+        else if (!crossOk) correction = 'ดึงแขนพาดข้ามแกนกลางหน้าอกเพิ่มอีกนิด';
+        else if (!elHeightOk) correction = 'ประคองแขนให้อยู่ระดับหน้าอก';
+
+        return {
+          matched,
+          metric: Math.round(Math.max(0, (crossDist + 0.5) * 100)),
+          unit: '%',
+          targetText: `≥ ${Math.round((minCross + 0.5) * 100)}%`,
+          hint: matched ? getRoundMuscleCue('shoulders', round.side).short : step.hint,
+          correction,
+          rules: [
+            { label: 'ดึงแขนพาดข้ามอก', ok: crossOk },
+            { label: 'ระดับข้อศอกพอดี', ok: elHeightOk },
+            { label: 'ไม่ยักไหล่ (Anti-Cheat)', ok: antiShrugOk }
+          ]
+        };
+      }
+
+      // 3. CHEST & SCAPULA (Seated W-Stretch — Flagship with Z-Depth Check)
+      if (ex.id === 'chest') {
+        const lAng = calcAngle2D(lSh, lEl, lWr);
+        const rAng = calcAngle2D(rSh, rEl, rWr);
+        const avgAng = (lAng + rAng) / 2;
+        const minAng = isStiff ? 62 : 72;
+        const maxAng = isStiff ? 128 : 118;
+        const angleOk = lAng >= minAng && lAng <= maxAng && rAng >= minAng && rAng <= maxAng;
+        const wristsUp = lWr.y < lEl.y - 0.04 && rWr.y < rEl.y - 0.04;
+        const elbowsWide = Math.abs(lEl.x - rEl.x) >= shWidth * (isStiff ? 1.25 : 1.42);
+        // Z-Depth Anti-Cheat: negative z = closer to camera; if elbow much closer than shoulder, elbows are drifting forward
+        const avgDz = (((lEl.z || 0) - (lSh.z || 0)) + ((rEl.z || 0) - (rSh.z || 0))) / 2;
+        const zLimit = isStiff ? -0.14 : -0.10;
+        const zDepthOk = avgDz >= zLimit;
+        const matched = angleOk && wristsUp && elbowsWide && zDepthOk;
+
+        let correction = '';
+        if (!zDepthOk) correction = 'อย่าปล่อยศอกยื่นมาด้านหน้า! ดึงศอกถอยหลังบีบสะบัก';
+        else if (!elbowsWide) correction = 'กางข้อศอกออกด้านข้างให้กว้างเป็นรูปตัว W';
+        else if (!wristsUp) correction = 'ยกฝ่ามือทั้งสองข้างขึ้นเหนือระดับข้อศอก';
+        else if (!angleOk) correction = `ปรับมุมงอข้อศอกให้อยู่ช่วง ${minAng}–${maxAng}°`;
+
+        return {
+          matched,
+          metric: Math.round(avgAng),
+          unit: '°',
+          targetText: `${minAng}–${maxAng}°`,
+          hint: matched ? getRoundMuscleCue('chest', 'both').short : step.hint,
+          correction,
+          rules: [
+            { label: `มุมข้อศอก (${minAng}–${maxAng}°)`, ok: angleOk },
+            { label: 'กางศอกกว้าง & ยกฝ่ามือ', ok: elbowsWide && wristsUp },
+            { label: 'แกนลึก Z: ศอกไม่ยื่นหน้า', ok: zDepthOk }
+          ]
+        };
+      }
+
+      // 4. UPPER BACK / LATERAL SIDE BEND
+      if (ex.id === 'upperback') {
+        const raisedWr = round.side === 'right' ? lWr : rWr;
+        const raisedSh = round.side === 'right' ? lSh : rSh;
+        const armUp = raisedWr.y < nose.y + 0.04;
+
+        if (step.poseKey === 'raise') {
+          return {
+            matched: armUp,
+            metric: armUp ? 100 : Math.max(0, Math.round((1 - (raisedWr.y - nose.y) / 0.4) * 100)),
+            unit: '%',
+            targetText: 'เหนือศีรษะ',
+            hint: armUp ? 'ชูแขนดีมาก! เตรียมเอียงลำตัว' : 'ชูแขนขึ้นตรงเหนือศีรษะแนบใกล้ใบหู',
+            correction: !armUp ? 'เหยียดแขนขึ้นให้ข้อมือสูงเหนือศีรษะ' : '',
+            rules: [{ label: 'ชูแขนเหนือศีรษะ', ok: armUp }]
+          };
+        }
+
+        const tiltVal = Math.max(Math.abs(headTiltDeg - baseHead), shoulderSlopeDeg);
+        const minBend = isStiff ? 8 : 14;
+        const maxBend = isStiff ? 34 : 42;
+        const bendOk = tiltVal >= minBend && tiltVal <= maxBend;
+        const matched = armUp && bendOk;
+        let correction = '';
+        if (!armUp) correction = 'ชูแขนด้านบนค้างไว้เหนือศีรษะ อย่าลดแขนลง';
+        else if (tiltVal < minBend) correction = 'ค่อยๆ เอียงลำตัวเพิ่มอีกนิดพร้อมกดสะโพกติดเก้าอี้';
+        else if (tiltVal > maxBend) correction = 'เอียงตัวมากเกินไป ผ่อนกลับมาเล็กน้อยเพื่อทรงตัว';
+
+        return {
+          matched,
+          metric: Math.round(tiltVal),
+          unit: '°',
+          targetText: `${minBend}–${maxBend}°`,
+          hint: matched ? getRoundMuscleCue('upperback', round.side).short : step.hint,
+          correction,
+          rules: [
+            { label: 'แขนชูเหนือศีรษะ', ok: armUp },
+            { label: `มุมเอียงลำตัว (${minBend}–${maxBend}°)`, ok: bendOk }
+          ]
+        };
+      }
+
+      // 5. WRISTS (Prayer Stretch)
+      if (ex.id === 'wrists') {
+        const handsTogether = Math.hypot(lWr.x - rWr.x, lWr.y - rWr.y) <= shWidth * 0.65;
+        const antiShrugOk = shoulderDiffNorm <= 0.24;
+
+        if (step.poseKey === 'prayer') {
+          return {
+            matched: handsTogether && antiShrugOk,
+            metric: handsTogether ? 100 : 40,
+            unit: '%',
+            targetText: 'ประกบมือ',
+            hint: handsTogether ? 'ประกบฝ่ามือดีมาก! เตรียมกดข้อมือลงต่ำ' : 'นำฝ่ามือทั้งสองข้างมาประนมชิดกันกลางหน้าอก',
+            correction: !handsTogether ? 'ประกบฝ่ามือและส้นมือให้ชิดกันตรงกลางอก' : '',
+            rules: [{ label: 'ประกบฝ่ามือกลางอก', ok: handsTogether }]
+          };
+        }
+
+        const wrAvgY = (lWr.y + rWr.y) / 2;
+        const elAvgY = (lEl.y + rEl.y) / 2;
+        const pressDiff = (elAvgY - wrAvgY) / shWidth; // smaller/closer to 0 means forearms parallel to floor
+        const maxGap = isStiff ? 0.45 : 0.30;
+        const pressedLow = pressDiff <= maxGap;
+        const elbowsOut = Math.abs(lEl.x - rEl.x) >= shWidth * 1.05;
+        const matched = handsTogether && pressedLow && elbowsOut && antiShrugOk;
+
+        let correction = '';
+        if (!handsTogether) correction = 'ประกบส้นมือทั้งสองข้างให้ชิดกันไว้';
+        else if (!pressedLow) correction = 'ค่อยๆ กดฝ่ามือลงต่ำให้แขนท่อนล่างขนานพื้นมากขึ้น';
+        else if (!elbowsOut) correction = 'กางข้อศอกทั้งสองข้างออกด้านข้างเล็กน้อย';
+
+        return {
+          matched,
+          metric: Math.max(0, Math.min(100, Math.round((1 - Math.max(0, pressDiff)) * 100))),
+          unit: '%',
+          targetText: `≥ ${Math.round((1 - maxGap) * 100)}%`,
+          hint: matched ? getRoundMuscleCue('wrists', 'both').short : step.hint,
+          correction,
+          rules: [
+            { label: 'ส้นมือประกบชิดกัน', ok: handsTogether },
+            { label: 'กดข้อมือลงแนวขนานพื้น', ok: pressedLow },
+            { label: 'กางข้อศอกสมดุล', ok: elbowsOut }
+          ]
+        };
+      }
+
+      return { matched: false, metric: 0, unit: '°', targetText: '-', hint: step.hint, correction: '', rules: [] };
+    }
+
+    function drawGhostGuide(ctx, w, h, exId, side, poseKey, matched, hasFault) {
+      const cx = state.anchorCx * w;
+      const cy = state.anchorCy * h;
+      const sw = Math.max(90, Math.min(w * 0.42, state.anchorSw * w));
+      const color = matched ? 'rgba(52, 211, 153, 0.72)' : (hasFault ? 'rgba(251, 191, 36, 0.78)' : 'rgba(56, 189, 248, 0.65)');
+      const fill = matched ? 'rgba(16, 185, 129, 0.14)' : 'rgba(14, 165, 233, 0.10)';
+      const dir = side === 'left' ? -1 : 1;
+
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = fill;
+      ctx.lineWidth = Math.max(4, sw * 0.032);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([10, 7]);
+
+      const headR = sw * 0.27;
+      let headX = cx, headY = cy - sw * 0.64;
+      if (exId === 'neck' && (poseKey === 'tilt' || poseKey === 'hold')) {
+        headX = cx + sw * 0.28 * dir;
+        headY = cy - sw * 0.56;
+      } else if (exId === 'upperback' && (poseKey === 'bend' || poseKey === 'hold')) {
+        headX = cx + sw * 0.26 * dir;
+        headY = cy - sw * 0.58;
+      }
+
+      // Head silhouette
+      ctx.beginPath();
+      ctx.arc(headX, headY, headR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shoulders & Torso
+      const lx = cx - sw * 0.5, rx = cx + sw * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(lx, cy);
+      ctx.lineTo(rx, cy);
+      ctx.lineTo(cx + sw * 0.42, cy + sw * 0.95);
+      ctx.lineTo(cx - sw * 0.42, cy + sw * 0.95);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Target arms silhouette
+      ctx.setLineDash([]);
+      ctx.lineWidth = Math.max(6, sw * 0.055);
+      if (exId === 'chest' && (poseKey === 'wpose' || poseKey === 'hold')) {
+        // W shape
+        ctx.beginPath();
+        ctx.moveTo(lx, cy);
+        ctx.lineTo(cx - sw * 0.96, cy + sw * 0.25);
+        ctx.lineTo(cx - sw * 1.06, cy - sw * 0.48);
+        ctx.moveTo(rx, cy);
+        ctx.lineTo(cx + sw * 0.96, cy + sw * 0.25);
+        ctx.lineTo(cx + sw * 1.06, cy - sw * 0.48);
+        ctx.stroke();
+      } else if (exId === 'shoulders' && poseKey !== 'neutral') {
+        const startX = dir === 1 ? lx : rx;
+        const endX = dir === 1 ? cx + sw * 0.36 : cx - sw * 0.36;
+        ctx.beginPath();
+        ctx.moveTo(startX, cy + sw * 0.05);
+        ctx.lineTo(endX, cy + sw * 0.14);
+        ctx.stroke();
+      } else if (exId === 'upperback' && poseKey !== 'neutral') {
+        const startX = dir === 1 ? rx : lx;
+        const tipX = poseKey === 'raise' ? startX : cx - sw * 0.08 * dir;
+        ctx.beginPath();
+        ctx.moveTo(startX, cy);
+        ctx.lineTo(startX, cy - sw * 0.65);
+        ctx.lineTo(tipX, cy - sw * 1.05);
+        ctx.stroke();
+      } else if (exId === 'wrists' && poseKey !== 'neutral') {
+        const wy = poseKey === 'prayer' ? cy + sw * 0.28 : cy + sw * 0.56;
+        ctx.beginPath();
+        ctx.moveTo(lx, cy);
+        ctx.lineTo(cx - sw * 0.72, wy);
+        ctx.lineTo(cx - sw * 0.04, wy);
+        ctx.moveTo(rx, cy);
+        ctx.lineTo(cx + sw * 0.72, wy);
+        ctx.lineTo(cx + sw * 0.04, wy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawScienceSkeleton(ctx, w, h, pts) {
+      const pairs = [
+        [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+        [11, 23], [12, 24], [23, 24]
+      ];
+      ctx.save();
+      ctx.strokeStyle = '#2dd4bf';
+      ctx.lineWidth = 3.5;
+      pairs.forEach(([a, b]) => {
+        if (pts[a] && pts[b] && pts[a].v > 0.35 && pts[b].v > 0.35) {
+          ctx.beginPath();
+          ctx.moveTo(pts[a].x * w, pts[a].y * h);
+          ctx.lineTo(pts[b].x * w, pts[b].y * h);
+          ctx.stroke();
+        }
+      });
+      [0, 11, 12, 13, 14, 15, 16].forEach(idx => {
+        const p = pts[idx];
+        if (p && p.v > 0.35) {
+          ctx.beginPath();
+          ctx.arc(p.x * w, p.y * h, 6, 0, Math.PI * 2);
+          ctx.fillStyle = idx === 0 ? '#facc15' : '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#0f766e';
+          ctx.stroke();
+        }
+      });
+      ctx.restore();
+    }
+
+    function renderExerciseFrame(now, dt) {
+      const canvas = document.getElementById('pose-canvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width;
+      const h = canvas.height;
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex || w === 0 || h === 0) return;
+
+      const round = ex.rounds[state.currentRoundIndex];
+      const step = round.steps[state.currentStepIndex];
+
+      // 1. Background / Mirrored Camera Feed
+      ctx.clearRect(0, 0, w, h);
+      if (state.mode === 'camera' && state.cameraRunning) {
+        const video = document.getElementById('webcam-video');
+        if (video && video.readyState >= 2) {
+          // Cover crop while preserving aspect ratio
+          const vw = video.videoWidth || 640;
+          const vh = video.videoHeight || 480;
+          const scale = Math.max(w / vw, h / vh);
+          const dw = vw * scale;
+          const dh = vh * scale;
+          const dx = (w - dw) / 2;
+          const dy = (h - dh) / 2;
+
+          ctx.save();
+          ctx.translate(w, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, -dx - dw + w, dy, dw, dh);
+          ctx.restore();
+
+          // Dispatch MediaPipe Pose async
+          if (state.poseInstance && !state.isProcessingFrame) {
+            state.isProcessingFrame = true;
+            state.poseInstance.send({ image: video })
+              .catch(() => {})
+              .finally(() => { state.isProcessingFrame = false; });
+          }
+        }
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(1, '#1e293b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // 2. Obtain landmarks (Real AI or Simulation)
+      const pts = state.mode === 'sim'
+        ? buildSimulatedPoints(ex.id, round.side, step.poseKey, state.simProgress, state.simFault)
+        : getMirroredSmoothedPoints(state.latestLandmarks);
+
+      let evalRes = {
+        matched: false,
+        metric: 0,
+        unit: '°',
+        targetText: '-',
+        hint: 'กำลังค้นหาจุดข้อต่อร่างกาย...',
+        correction: '',
+        rules: [{ label: 'ตรวจจับร่างกาย', ok: false }]
+      };
+
+      if (pts) {
+        evalRes = evaluateCurrentStep(pts);
+      } else {
+        state.framingOk = false;
+      }
+
+      // 3. Draw Translucent Ghost Guide & Optional Science Skeleton
+      drawGhostGuide(ctx, w, h, ex.id, round.side, step.poseKey, evalRes.matched, !!evalRes.correction);
+      if (pts && (state.scienceMode || state.mode === 'sim')) {
+        drawScienceSkeleton(ctx, w, h, pts);
+      }
+
+      // 4. Framing Overlay Toggle
+      const framingEl = document.getElementById('framing-guide-overlay');
+      if (framingEl) framingEl.classList.toggle('hidden', state.framingOk || state.inTransition);
+
+      // 5. Update State Machine & Timers (skip while transitioning/celebrating)
+      if (!state.inTransition && !state.completed) {
+        if (now < state.stepCelebrationUntil) {
+          // Pause briefly during milestone celebration
+        } else {
+          document.getElementById('step-success-overlay').classList.add('hidden');
+          const progressBar = document.getElementById('unified-progress-bar');
+
+          if (step.isHold) {
+            if (evalRes.matched) {
+              state.hasStartedHold = true;
+              state.graceTimer = 0;
+              state.remainingTime = Math.max(0, state.remainingTime - dt);
+              state.validHoldTotal += dt;
+              state.totalElapsed += dt;
+              state.metricSamples.push(evalRes.metric);
+
+              // Mid-hold muscle engagement voice cue
+              if (!state.midHoldCueSpoken && state.remainingTime <= ex.holdSeconds * 0.55) {
+                state.midHoldCueSpoken = true;
+                speakThai(getRoundMuscleCue(ex.id, round.side).voice, `mid_${state.currentRoundIndex}`);
+              }
+            } else if (state.hasStartedHold) {
+              state.totalElapsed += dt;
+              state.graceTimer += dt;
+            }
+
+            const holdSecEl = document.getElementById('hud-hold-seconds');
+            const holdBox = document.getElementById('hold-timer-box');
+            const holdStatus = document.getElementById('hold-status-text');
+            const breathEl = document.getElementById('breathing-pacer-text');
+
+            if (holdSecEl) holdSecEl.textContent = String(Math.ceil(state.remainingTime));
+            const pct = Math.min(100, ((ex.holdSeconds - state.remainingTime) / ex.holdSeconds) * 100);
+            if (progressBar) progressBar.style.width = `${pct.toFixed(1)}%`;
+
+            const isAutoPaused = !evalRes.matched && state.graceTimer > 0.35;
+            if (holdBox && holdStatus) {
+              if (evalRes.matched) {
+                holdBox.className = 'flex-1 sm:flex-none flex items-center justify-between sm:justify-center gap-3 px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl bg-emerald-600 border-2 border-emerald-300 shadow-lg';
+                holdStatus.textContent = '✓ ท่าถูก • ค้างไว้';
+              } else if (isAutoPaused) {
+                holdBox.className = 'flex-1 sm:flex-none flex items-center justify-between sm:justify-center gap-3 px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl bg-amber-500 border-2 border-white shadow-lg';
+                holdStatus.textContent = '⏸ หยุดเวลาชั่วคราว';
+              }
+            }
+
+            if (breathEl) {
+              const cycle = ((ex.holdSeconds - state.remainingTime) % 8);
+              breathEl.textContent = cycle < 4 ? 'หายใจเข้าช้าๆ (4 วิ)...' : 'ผ่อนลมหายใจออก (4 วิ)...';
+            }
+
+            if (state.remainingTime <= 0) {
+              handleRoundComplete();
+            }
+          } else {
+            // Non-hold preparation steps: confirm steady pose for 0.85s
+            const needSec = 0.85;
+            if (evalRes.matched) {
+              state.stepConfirmTime += dt;
+            } else {
+              state.stepConfirmTime = Math.max(0, state.stepConfirmTime - dt * 1.5);
+            }
+            const pct = Math.min(100, (state.stepConfirmTime / needSec) * 100);
+            if (progressBar) progressBar.style.width = `${pct.toFixed(1)}%`;
+
+            if (state.stepConfirmTime >= needSec) {
+              advanceToNextStep(now);
+            }
+          }
+        }
+      }
+
+      // 6. Update Live Feedback & Anti-Cheat Coaching Pill
+      const badgeEl = document.getElementById('posture-status-badge');
+      const liveHintEl = document.getElementById('live-feedback-text');
+      const coachWrap = document.getElementById('coaching-pill-wrap');
+      const coachPill = document.getElementById('coaching-pill');
+
+      if (badgeEl) {
+        badgeEl.textContent = evalRes.matched ? '✓ ท่าทางถูกต้อง' : 'กำลังปรับท่า';
+        badgeEl.className = evalRes.matched
+          ? 'text-xs sm:text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 border border-emerald-200'
+          : 'text-xs sm:text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-amber-400/90 text-slate-950 border border-white';
+      }
+      if (liveHintEl) liveHintEl.textContent = evalRes.hint;
+
+      if (evalRes.correction && !evalRes.matched && !state.inTransition) {
+        coachPill.textContent = `⚠ ${evalRes.correction}`;
+        coachWrap.classList.remove('hidden');
+        if (now - state.lastCorrectionSpokenTs > 3500) {
+          state.lastCorrectionSpokenTs = now;
+          speakThai(evalRes.correction);
+        }
+      } else {
+        coachWrap.classList.add('hidden');
+      }
+
+      // 7. Update Science Mode Telemetry Panel
+      if (state.scienceMode) {
+        document.getElementById('sci-mode-tag').textContent = state.mode === 'sim' ? 'SIM' : 'LIVE';
+        document.getElementById('sci-live-val').textContent = `${evalRes.metric}${evalRes.unit}`;
+        document.getElementById('sci-target-range').textContent = evalRes.targetText;
+        document.getElementById('sci-baseline-val').textContent = state.baseline
+          ? `${state.baseline.headTiltDeg.toFixed(1)}°`
+          : 'รอ Calibrate';
+        const compPct = state.totalElapsed > 0
+          ? Math.min(100, Math.round((state.validHoldTotal / state.totalElapsed) * 100))
+          : 100;
+        document.getElementById('sci-compliance-val').textContent = `${compPct}%`;
+        document.getElementById('sci-rules-list').innerHTML = evalRes.rules.map(r => `
+          <div class="flex items-center justify-between">
+            <span class="text-slate-300 truncate pr-2">${r.label}</span>
+            <span class="font-bold ${r.ok ? 'text-emerald-400' : 'text-amber-400'}">${r.ok ? '✓ ผ่าน' : '✕ รอปรับ'}</span>
+          </div>
+        `).join('');
+      }
+    }
+
+    function advanceToNextStep(now) {
+      const ex = EXERCISES[state.currentZoneId];
+      const round = ex.rounds[state.currentRoundIndex];
+      state.currentStepIndex += 1;
+      state.stepConfirmTime = 0;
+
+      if (state.mode === 'sim') {
+        state.simProgress = 0;
+        document.getElementById('sim-progress-slider').value = 0;
+        document.getElementById('sim-progress-readout').textContent = '0%';
+      }
+
+      playChime('step_ok');
+      const nextStep = round.steps[state.currentStepIndex];
+      document.getElementById('step-success-next-text').textContent = `ต่อไป: ${nextStep.instruction}`;
+      document.getElementById('step-success-overlay').classList.remove('hidden');
+      state.stepCelebrationUntil = now + 950;
+
+      updateStepHUD();
+      speakThai(nextStep.instruction, `step_${state.currentRoundIndex}_${state.currentStepIndex}`);
+    }
+
+    function handleRoundComplete() {
+      const ex = EXERCISES[state.currentZoneId];
+      if (state.currentRoundIndex + 1 < ex.rounds.length) {
+        state.inTransition = true;
+        playChime('switch');
+        const nextRound = ex.rounds[state.currentRoundIndex + 1];
+        document.getElementById('transition-next-msg').textContent = `เตรียมสลับข้าง: ${nextRound.label}`;
+        document.getElementById('transition-overlay').classList.remove('hidden');
+        speakThai('ครบเวลารอบที่ 1 แล้วครับ เตรียมสลับอีกข้างหนึ่ง', 'switch_round');
+
+        setTimeout(() => {
+          if (state.currentStage !== 'exercise') return;
+          state.currentRoundIndex += 1;
+          resetExerciseMetrics(false);
+        }, 2600);
+      } else {
+        state.completed = true;
+        playChime('complete');
+        speakThai('คลายกล้ามเนื้อครบตามเกณฑ์เรียบร้อยแล้วครับ กรุณาประเมินอาการหลังยืด', 'complete_session');
+        stopExerciseLoop();
+        openPostTestSummary();
+      }
+    }
+
+    /*************************************************************************
+     * 8. STAGE 5: POST-TEST SUMMARY, LOCAL DATA LOG & GOOGLE SHEETS SYNC
+     *************************************************************************/
+    function getSavedLogs() {
+      try {
+        const raw = localStorage.getItem(DATALOG_STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch (err) {
+        return [];
+      }
+    }
+
+    function saveLogs(logs) {
+      try {
+        localStorage.setItem(DATALOG_STORAGE_KEY, JSON.stringify(logs));
+      } catch (err) {}
+      updateDataLogBadge();
+    }
+
+    function updateDataLogBadge() {
+      const count = getSavedLogs().length;
+      const badge = document.getElementById('datalog-count-badge');
+      if (badge) badge.textContent = String(count);
+    }
+
+    function getGasUrl() {
+      try {
+        const saved = localStorage.getItem(GAS_URL_STORAGE_KEY);
+        return saved !== null ? saved : DEFAULT_GAS_URL;
+      } catch (err) {
+        return DEFAULT_GAS_URL;
+      }
+    }
+
+    function setGasUrl(url) {
+      try {
+        localStorage.setItem(GAS_URL_STORAGE_KEY, url);
+      } catch (err) {}
+    }
+
+    function openPostTestSummary() {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex) return;
+      state.postNRS = state.preNRS;
+      state.currentRecordId = `ES-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      showStage('summary');
+      syncAdminUI();
+
+      const compliancePct = state.totalElapsed > 0
+        ? Math.min(100, Math.round((state.validHoldTotal / state.totalElapsed) * 100))
+        : 100;
+      const avgMetric = state.metricSamples.length > 0
+        ? Math.round(state.metricSamples.reduce((a, b) => a + b, 0) / state.metricSamples.length)
+        : 0;
+
+      document.getElementById('summary-ex-name').textContent = `${ex.zoneName} • ${ex.title}`;
+      document.getElementById('summary-pid-label').textContent = state.participantId || 'P01';
+      document.getElementById('sum-valid-time').textContent = `${state.validHoldTotal.toFixed(1)} s`;
+      document.getElementById('sum-compliance').textContent = `${compliancePct}%`;
+      document.getElementById('sum-avg-metric').textContent = avgMetric > 0 ? `${avgMetric}°` : '-';
+      document.getElementById('sum-flex-mode').textContent = state.flexMode === 'stiff' ? 'ตึงมาก (Stiff)' : 'มาตรฐาน';
+      document.getElementById('sum-pre-nrs-val').textContent = String(state.preNRS);
+
+      renderPostNrsGrid();
+      updateSummaryReductionUI();
+      autoSaveOrUpdateSessionRecord(compliancePct);
+    }
+
+    function renderPostNrsGrid() {
+      const grid = document.getElementById('post-nrs-grid');
+      if (!grid) return;
+      grid.innerHTML = Array.from({ length: 11 }, (_, i) => {
+        const active = state.postNRS === i;
+        let activeCls = 'bg-emerald-600 text-white border-emerald-600 shadow-sm scale-105';
+        if (i >= 4 && i <= 6) activeCls = 'bg-amber-500 text-white border-amber-500 shadow-sm scale-105';
+        if (i >= 7) activeCls = 'bg-rose-600 text-white border-rose-600 shadow-sm scale-105';
+        const cls = active ? activeCls : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200';
+        return `<button type="button" onclick="setPostNRS(${i})" class="py-2 rounded-lg border text-xs font-mono font-bold transition cursor-pointer ${cls}">${i}</button>`;
+      }).join('');
+    }
+
+    window.setPostNRS = function(val) {
+      state.postNRS = val;
+      renderPostNrsGrid();
+      updateSummaryReductionUI();
+      const compliancePct = state.totalElapsed > 0
+        ? Math.min(100, Math.round((state.validHoldTotal / state.totalElapsed) * 100))
+        : 100;
+      autoSaveOrUpdateSessionRecord(compliancePct);
+    };
+
+    function updateSummaryReductionUI() {
+      const diff = state.preNRS - state.postNRS;
+      document.getElementById('sum-post-nrs-val').textContent = String(state.postNRS);
+      const badge = document.getElementById('sum-reduction-badge');
+      if (!badge) return;
+      if (diff > 0) {
+        badge.textContent = `ลดลง ${diff} ระดับ (ดีขึ้น)`;
+        badge.className = 'font-bold text-emerald-700';
+      } else if (diff === 0) {
+        badge.textContent = 'คงที่ (0 ระดับ)';
+        badge.className = 'font-bold text-teal-700';
+      } else {
+        badge.textContent = `เพิ่มขึ้น ${Math.abs(diff)} ระดับ`;
+        badge.className = 'font-bold text-rose-600';
+      }
+    }
+
+    function autoSaveOrUpdateSessionRecord(compliancePct) {
+      const ex = EXERCISES[state.currentZoneId];
+      if (!ex || !state.currentRecordId) return;
+
+      const logs = getSavedLogs();
+      const nowStr = new Date().toLocaleString('th-TH');
+      const record = {
+        id: state.currentRecordId,
+        timestamp: nowStr,
+        participantId: state.participantId || 'P01',
+        zone: `${ex.zoneName} (${ex.title})`,
+        flexMode: state.flexMode === 'stiff' ? 'ตึงมาก' : 'มาตรฐาน',
+        preNRS: state.preNRS,
+        postNRS: state.postNRS,
+        reduction: state.preNRS - state.postNRS,
+        holdSec: Number(state.validHoldTotal.toFixed(1)),
+        compliancePct: compliancePct,
+        source: state.mode === 'sim' ? 'Simulation' : 'Camera AI',
+        synced: false
+      };
+
+      const idx = logs.findIndex(r => r.id === state.currentRecordId);
+      if (idx >= 0) {
+        record.timestamp = logs[idx].timestamp;
+        logs[idx] = record;
+      } else {
+        logs.push(record);
+      }
+      saveLogs(logs);
+
+      const statusText = document.getElementById('auto-save-status-text');
+      if (statusText) {
+        statusText.textContent = `บันทึกผลการทดลองอัตโนมัติเรียบร้อยแล้ว (Post-NRS: ${state.postNRS})`;
+      }
+      syncToGoogleSheet(record);
+    }
+
+    async function syncToGoogleSheet(record) {
+      const url = getGasUrl();
+      const syncEl = document.getElementById('sheet-sync-status');
+      if (!url) {
+        if (syncEl) syncEl.textContent = '💾 บันทึกไว้ในเครื่องแล้ว (ยังไม่ได้ตั้งค่าลิงก์ Google Sheets)';
+        return false;
+      }
+      if (syncEl) syncEl.textContent = '☁️ กำลังส่งข้อมูลเข้า Google Sheets...';
+
+      const payload = {
+        session_id: record.id,
+        timestamp: record.timestamp,
+        participant: record.participantId,
+        zone: record.zone,
+        flex_mode: record.flexMode,
+        pre_nrs: record.preNRS,
+        post_nrs: record.postNRS,
+        reduction: record.reduction,
+        hold_sec: record.holdSec,
+        compliance_pct: record.compliancePct,
+        source: record.source
+      };
+
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload)
+        });
+        const logs = getSavedLogs();
+        const found = logs.find(r => r.id === record.id);
+        if (found) {
+          found.synced = true;
+          saveLogs(logs);
+        }
+        if (syncEl) syncEl.textContent = '☁️ ส่งข้อมูลเข้า Google Sheets อัตโนมัติเรียบร้อยแล้ว';
+        return true;
+      } catch (err) {
+        if (syncEl) syncEl.textContent = '⚠ ส่งเข้า Google Sheets ไม่สำเร็จ (ข้อมูลยังปลอดภัยในเครื่องและส่งออก CSV ได้)';
+        return false;
+      }
+    }
+
+    function showGasFeedback(msg, type = 'info') {
+      const el = document.getElementById('gas-sync-feedback');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      if (type === 'success') {
+        el.className = 'text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300';
+      } else if (type === 'error') {
+        el.className = 'text-xs font-semibold px-3 py-1.5 rounded-lg bg-rose-100 text-rose-900 border border-rose-300';
+      } else {
+        el.className = 'text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-100 text-sky-900 border border-sky-300';
+      }
+    }
+
+    async function testGasConnection() {
+      const url = getGasUrl();
+      if (!url) {
+        showGasFeedback('กรุณากรอกและบันทึกลิงก์ Google Apps Script (/exec) ก่อนทดสอบ', 'error');
+        return;
+      }
+      showGasFeedback('กำลังส่งแถวทดสอบ (TEST_CONN) ไปยัง Google Sheets...', 'info');
+      const testPayload = {
+        session_id: `TEST-${Date.now()}`,
+        timestamp: new Date().toLocaleString('th-TH'),
+        participant: 'TEST_CONN',
+        zone: 'ทดสอบการเชื่อมต่อ',
+        flex_mode: 'มาตรฐาน',
+        pre_nrs: 5,
+        post_nrs: 2,
+        reduction: 3,
+        hold_sec: 15,
+        compliance_pct: 100,
+        source: 'Connection Test'
+      };
+      try {
+        await fetch(url, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(testPayload)
+        });
+        showGasFeedback('✓ ส่งคำสั่งทดสอบเรียบร้อยแล้ว กรุณาตรวจสอบแถว TEST_CONN ใน Google Sheets ของคุณ', 'success');
+      } catch (err) {
+        showGasFeedback('✕ ไม่สามารถเชื่อมต่อได้ กรุณาตรวจสอบอินเทอร์เน็ตและสิทธิ์ Web App (Anyone)', 'error');
+      }
+    }
+
+    async function syncAllLocalLogsToSheet() {
+      const logs = getSavedLogs();
+      if (logs.length === 0) {
+        showGasFeedback('ยังไม่มีข้อมูลการทดลองในเครื่องสำหรับซิงค์', 'info');
+        return;
+      }
+      const url = getGasUrl();
+      if (!url) {
+        showGasFeedback('กรุณาตั้งค่าลิงก์ Google Apps Script ก่อนซิงค์', 'error');
+        return;
+      }
+      showGasFeedback(`กำลังซิงค์ข้อมูลทั้งหมด ${logs.length} รายการขึ้น Google Sheets...`, 'info');
+      let okCount = 0;
+      for (const rec of logs) {
+        const ok = await syncToGoogleSheet(rec);
+        if (ok) okCount++;
+      }
+      renderDataLogModal();
+      showGasFeedback(`✓ ซิงค์ข้อมูลขึ้น Google Sheets สำเร็จ ${okCount}/${logs.length} รายการ`, 'success');
+    }
+
+    function renderDataLogModal() {
+      const logs = getSavedLogs();
+      const gasUrl = getGasUrl();
+      const gasInput = document.getElementById('gas-url-input');
+      const gasPill = document.getElementById('gas-status-pill');
+      if (gasInput) gasInput.value = gasUrl;
+      if (gasPill) {
+        gasPill.textContent = gasUrl ? 'พร้อมส่งอัตโนมัติ' : 'ยังไม่เชื่อมต่อ';
+        gasPill.className = gasUrl
+          ? 'px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px]'
+          : 'px-2 py-0.5 rounded-full bg-slate-200 text-slate-600 border border-slate-300 text-[10px]';
+      }
+
+      document.getElementById('stat-n').textContent = String(logs.length);
+      if (logs.length === 0) {
+        document.getElementById('stat-pre').textContent = '-';
+        document.getElementById('stat-post').textContent = '-';
+        document.getElementById('stat-red').textContent = '-';
+        document.getElementById('stat-comp').textContent = '-';
+        document.getElementById('datalog-empty').classList.remove('hidden');
+        document.getElementById('datalog-table-wrap').classList.add('hidden');
+        return;
+      }
+
+      const avgPre = logs.reduce((s, r) => s + Number(r.preNRS || 0), 0) / logs.length;
+      const avgPost = logs.reduce((s, r) => s + Number(r.postNRS || 0), 0) / logs.length;
+      const avgRed = avgPre - avgPost;
+      const pctRed = avgPre > 0 ? (avgRed / avgPre) * 100 : 0;
+      const avgComp = logs.reduce((s, r) => s + Number(r.compliancePct || 0), 0) / logs.length;
+
+      document.getElementById('stat-pre').textContent = avgPre.toFixed(2);
+      document.getElementById('stat-post').textContent = avgPost.toFixed(2);
+      document.getElementById('stat-red').textContent = `${avgRed.toFixed(2)} (${pctRed.toFixed(0)}%)`;
+      document.getElementById('stat-comp').textContent = `${avgComp.toFixed(1)}%`;
+
+      document.getElementById('datalog-empty').classList.add('hidden');
+      document.getElementById('datalog-table-wrap').classList.remove('hidden');
+
+      const tbody = document.getElementById('datalog-tbody');
+      tbody.innerHTML = logs.slice().reverse().map(r => `
+        <tr class="hover:bg-slate-50">
+          <td class="px-3 py-2 text-slate-500">${r.timestamp}</td>
+          <td class="px-3 py-2 font-mono font-bold text-slate-900">${r.participantId}</td>
+          <td class="px-3 py-2 text-slate-700">${r.zone}</td>
+          <td class="px-3 py-2 text-slate-600">${r.flexMode}</td>
+          <td class="px-3 py-2 text-center font-mono font-bold text-amber-700">${r.preNRS}</td>
+          <td class="px-3 py-2 text-center font-mono font-bold text-emerald-700">${r.postNRS}</td>
+          <td class="px-3 py-2 text-center font-mono font-bold ${r.reduction > 0 ? 'text-teal-700' : 'text-slate-500'}">${r.reduction >= 0 ? '-' : '+'}${Math.abs(r.reduction)}</td>
+          <td class="px-3 py-2 text-right font-mono">${r.holdSec} s</td>
+          <td class="px-3 py-2 text-right font-mono font-semibold text-sky-700">${r.compliancePct}%</td>
+          <td class="px-3 py-2 text-center">${r.synced ? '<span class="text-emerald-600 font-bold">✓</span>' : '<span class="text-slate-400">•</span>'}</td>
+          <td class="px-3 py-2 text-center">
+            <button type="button" onclick="deleteLogRecord('${r.id}')" class="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold cursor-pointer">✕</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    window.deleteLogRecord = function(recId) {
+      const next = getSavedLogs().filter(r => r.id !== recId);
+      saveLogs(next);
+      renderDataLogModal();
+    };
+
+    function exportLogsToCSV() {
+      const logs = getSavedLogs();
+      if (logs.length === 0) {
+        showGasFeedback('ยังไม่มีข้อมูลสำหรับส่งออกไฟล์ CSV', 'info');
+        return;
+      }
+      const headers = ['Session_ID', 'Timestamp', 'Participant_ID', 'Zone', 'Flex_Mode', 'Pre_NRS', 'Post_NRS', 'Reduction', 'Hold_Sec', 'Compliance_Pct', 'Source'];
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = logs.map(r => [
+        r.id, r.timestamp, r.participantId, r.zone, r.flexMode,
+        r.preNRS, r.postNRS, r.reduction, r.holdSec, r.compliancePct, r.source
+      ].map(esc).join(','));
+
+      const csv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ErgoStretch_Data_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    /*************************************************************************
+     * 9. EVENT BINDINGS & INITIALIZATION
+     *************************************************************************/
+    function bindEvents() {
+      // Stage 0: Camera Permission Gate
+      document.getElementById('btn-gate-grant-cam').addEventListener('click', async () => {
+        initAudio();
+        const ok = await requestCameraPermissionEarly(false);
+        if (ok) {
+          setTimeout(proceedAfterCameraGate, 300);
+        }
+      });
+
+      // Header Camera Pill & Zones Quick Grant Banner
+      document.getElementById('header-camera-pill').addEventListener('click', () => {
+        initAudio();
+        requestCameraPermissionEarly(false);
+      });
+      document.getElementById('btn-zones-grant-cam').addEventListener('click', () => {
+        initAudio();
+        requestCameraPermissionEarly(false);
+      });
+
+      // Header Participant Switch Button & Confirm Modal
+      const switchModal = document.getElementById('switch-participant-modal');
+      const closeSwitchModal = () => switchModal.classList.add('hidden');
+      document.getElementById('header-pid-chip').addEventListener('click', () => {
+        document.getElementById('switch-modal-current-pid').textContent = state.participantId || 'P01';
+        switchModal.classList.remove('hidden');
+      });
+      document.getElementById('btn-close-switch-pid').addEventListener('click', closeSwitchModal);
+      document.getElementById('btn-cancel-switch-pid').addEventListener('click', closeSwitchModal);
+      document.getElementById('btn-confirm-switch-pid').addEventListener('click', () => {
+        closeSwitchModal();
+        startNewParticipant();
+      });
+      switchModal.addEventListener('click', (e) => {
+        if (e.target === switchModal) closeSwitchModal();
+      });
+
+      // Stage 1: Safety Triage & Participant Setup
+      const pidInput = document.getElementById('triage-pid-input');
+      pidInput.addEventListener('input', () => {
+        document.getElementById('triage-incomplete-msg').classList.add('hidden');
+      });
+      pidInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') evaluateTriage();
+      });
+      document.getElementById('btn-submit-triage').addEventListener('click', evaluateTriage);
+      document.getElementById('btn-reset-triage').addEventListener('click', () => {
+        state.triageAnswers = {};
+        document.getElementById('triage-lockout-card').classList.add('hidden');
+        document.getElementById('triage-incomplete-msg').classList.add('hidden');
+        renderTriageQuestions();
+      });
+
+      // Stage 3: Preview Controls
+      document.getElementById('btn-preview-back').addEventListener('click', () => {
+        stopPreviewAutoPlay();
+        showStage('zones');
+      });
+      document.getElementById('btn-preview-toggle-auto').addEventListener('click', () => {
+        if (state.previewAutoPlay) {
+          state.previewAutoPlay = false;
+          stopPreviewAutoPlay();
+          document.getElementById('btn-preview-toggle-auto').textContent = 'เล่นวนต่อ';
+        } else {
+          startPreviewAutoPlay();
+        }
+      });
+      document.querySelectorAll('.sci-tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => renderSciTab(btn.dataset.sciTab));
+      });
+      document.getElementById('btn-preview-start-camera').addEventListener('click', () => launchExerciseSession('camera'));
+      document.getElementById('btn-preview-start-camera-bottom').addEventListener('click', () => launchExerciseSession('camera'));
+      document.getElementById('btn-preview-start-sim').addEventListener('click', () => launchExerciseSession('sim'));
+      document.getElementById('btn-preview-start-sim-bottom').addEventListener('click', () => launchExerciseSession('sim'));
+
+      // Stage 4: Fullscreen Camera Exercise HUD
+      document.getElementById('btn-back-to-preview').addEventListener('click', () => {
+        stopExerciseLoop();
+        if ('speechSynthesis' in window) {
+          try { window.speechSynthesis.cancel(); } catch (err) {}
+        }
+        showStage('preview');
+        populatePreviewUI();
+        startPreviewAutoPlay();
+      });
+      document.getElementById('btn-hud-toggle-flex').addEventListener('click', () => {
+        setFlexMode(state.flexMode === 'standard' ? 'stiff' : 'standard');
+      });
+      document.getElementById('btn-toggle-science').addEventListener('click', () => {
+        state.scienceMode = !state.scienceMode;
+        const panel = document.getElementById('science-telemetry-panel');
+        const btn = document.getElementById('btn-toggle-science');
+        panel.classList.toggle('hidden', !state.scienceMode);
+        if (state.scienceMode) {
+          btn.classList.add('bg-teal-500', 'text-slate-950', 'border-teal-300');
+          btn.classList.remove('bg-slate-900/85', 'text-slate-100', 'border-white/25');
+        } else {
+          btn.classList.remove('bg-teal-500', 'text-slate-950', 'border-teal-300');
+          btn.classList.add('bg-slate-900/85', 'text-slate-100', 'border-white/25');
+        }
+      });
+      document.getElementById('btn-toggle-sound').addEventListener('click', () => {
+        state.soundEnabled = !state.soundEnabled;
+        const icon = document.getElementById('sound-icon-text');
+        const label = document.getElementById('sound-label-text');
+        const btn = document.getElementById('btn-toggle-sound');
+        if (state.soundEnabled) {
+          icon.textContent = '🔊';
+          label.textContent = 'เสียงเปิด';
+          btn.classList.add('text-teal-300');
+          btn.classList.remove('text-slate-400');
+        } else {
+          icon.textContent = '🔇';
+          label.textContent = 'ปิดเสียง';
+          btn.classList.remove('text-teal-300');
+          btn.classList.add('text-slate-400');
+          if ('speechSynthesis' in window) {
+            try { window.speechSynthesis.cancel(); } catch (err) {}
+          }
+        }
+      });
+      document.getElementById('btn-reset-round').addEventListener('click', () => {
+        resetExerciseMetrics(false);
+      });
+
+      // Simulation Controls
+      const simSlider = document.getElementById('sim-progress-slider');
+      const simReadout = document.getElementById('sim-progress-readout');
+      const simFaultToggle = document.getElementById('sim-fault-toggle');
+      simSlider.addEventListener('input', (e) => {
+        state.simProgress = Number(e.target.value);
+        simReadout.textContent = `${state.simProgress}%`;
+      });
+      simFaultToggle.addEventListener('change', (e) => {
+        state.simFault = e.target.checked;
+      });
+      document.getElementById('btn-sim-snap-match').addEventListener('click', () => {
+        state.simFault = false;
+        simFaultToggle.checked = false;
+        state.simProgress = 100;
+        simSlider.value = 100;
+        simReadout.textContent = '100%';
+      });
+
+      // Camera Fallback Overlay Controls
+      document.getElementById('btn-start-camera').addEventListener('click', () => {
+        initAudio();
+        requestCameraPermissionEarly(false);
+      });
+      document.getElementById('btn-switch-to-sim-from-overlay').addEventListener('click', () => {
+        state.mode = 'sim';
+        document.getElementById('camera-overlay').classList.add('hidden');
+        document.getElementById('sim-controls-panel').classList.remove('hidden');
+      });
+
+      // Stage 5: Summary Actions
+      document.getElementById('btn-summary-zones').addEventListener('click', () => {
+        showStage('zones');
+      });
+      document.getElementById('btn-summary-open-csv').addEventListener('click', () => {
+        renderDataLogModal();
+        document.getElementById('datalog-modal').classList.remove('hidden');
+      });
+
+      // Admin PIN Modal
+      const pinModal = document.getElementById('admin-pin-modal');
+      const pinInput = document.getElementById('admin-pin-input');
+      const pinErr = document.getElementById('admin-pin-error');
+      const adminPanelModal = document.getElementById('admin-panel-modal');
+
+      const closePinModal = () => pinModal.classList.add('hidden');
+      const submitAdminPin = () => {
+        if (pinInput.value.trim() === ADMIN_PIN_CODE) {
+          state.adminUnlocked = true;
+          pinErr.classList.add('hidden');
+          closePinModal();
+          syncAdminUI();
+          adminPanelModal.classList.remove('hidden');
+        } else {
+          pinErr.classList.remove('hidden');
+          pinInput.select();
+        }
+      };
+
+      document.getElementById('btn-open-admin-pin').addEventListener('click', () => {
+        if (state.adminUnlocked) {
+          adminPanelModal.classList.remove('hidden');
+          return;
+        }
+        pinInput.value = '';
+        pinErr.classList.add('hidden');
+        pinModal.classList.remove('hidden');
+        setTimeout(() => pinInput.focus(), 60);
+      });
+      document.getElementById('btn-close-pin').addEventListener('click', closePinModal);
+      document.getElementById('btn-submit-pin').addEventListener('click', submitAdminPin);
+      pinInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') submitAdminPin();
+      });
+      pinInput.addEventListener('input', () => pinErr.classList.add('hidden'));
+      pinModal.addEventListener('click', (e) => {
+        if (e.target === pinModal) closePinModal();
+      });
+
+      // Admin Mode Banner & Panel Modal
+      const closeAdminPanel = () => adminPanelModal.classList.add('hidden');
+      document.getElementById('btn-open-admin-panel').addEventListener('click', () => {
+        adminPanelModal.classList.remove('hidden');
+      });
+      document.getElementById('btn-close-admin-panel').addEventListener('click', closeAdminPanel);
+      document.getElementById('btn-exit-admin').addEventListener('click', () => {
+        state.adminUnlocked = false;
+        closeAdminPanel();
+        syncAdminUI();
+      });
+      adminPanelModal.addEventListener('click', (e) => {
+        if (e.target === adminPanelModal) closeAdminPanel();
+      });
+
+      document.getElementById('toggle-admin-science').addEventListener('change', (e) => {
+        state.adminScienceEnabled = e.target.checked;
+        syncAdminUI();
+      });
+      document.getElementById('toggle-admin-sim').addEventListener('change', (e) => {
+        state.adminSimEnabled = e.target.checked;
+        syncAdminUI();
+      });
+      document.getElementById('btn-admin-open-datalog').addEventListener('click', () => {
+        closeAdminPanel();
+        renderDataLogModal();
+        document.getElementById('datalog-modal').classList.remove('hidden');
+      });
+      document.getElementById('btn-admin-open-ioc').addEventListener('click', () => {
+        closeAdminPanel();
+        document.getElementById('ioc-modal').classList.remove('hidden');
+      });
+      document.getElementById('btn-admin-new-participant').addEventListener('click', startNewParticipant);
+
+      // Experiment Data Log & Google Sheets Modal
+      const datalogModal = document.getElementById('datalog-modal');
+      const closeDatalogModal = () => {
+        datalogModal.classList.add('hidden');
+        state.clearConfirmPending = false;
+        document.getElementById('clear-confirm-hint').classList.add('hidden');
+        document.getElementById('gas-sync-feedback').classList.add('hidden');
+      };
+      document.getElementById('btn-close-datalog').addEventListener('click', closeDatalogModal);
+      datalogModal.addEventListener('click', (e) => {
+        if (e.target === datalogModal) closeDatalogModal();
+      });
+      document.getElementById('btn-test-gas-sync').addEventListener('click', testGasConnection);
+      document.getElementById('btn-sync-all-logs').addEventListener('click', syncAllLocalLogsToSheet);
+      document.getElementById('btn-save-gas-url').addEventListener('click', () => {
+        const val = document.getElementById('gas-url-input').value.trim();
+        setGasUrl(val);
+        renderDataLogModal();
+        showGasFeedback(val ? '✓ บันทึกลิงก์ Google Apps Script เรียบร้อยแล้ว' : 'ยกเลิกการเชื่อมต่อ Google Sheets แล้ว', 'success');
+      });
+      document.getElementById('btn-reset-gas-url').addEventListener('click', () => {
+        setGasUrl(DEFAULT_GAS_URL);
+        renderDataLogModal();
+        showGasFeedback('คืนค่าลิงก์เริ่มต้นเรียบร้อยแล้ว', 'info');
+      });
+      document.getElementById('btn-clear-all-logs').addEventListener('click', () => {
+        const hint = document.getElementById('clear-confirm-hint');
+        if (!state.clearConfirmPending) {
+          state.clearConfirmPending = true;
+          hint.classList.remove('hidden');
+          return;
+        }
+        state.clearConfirmPending = false;
+        hint.classList.add('hidden');
+        saveLogs([]);
+        renderDataLogModal();
+        showGasFeedback('ล้างข้อมูลการทดลองทั้งหมดในเครื่องเรียบร้อยแล้ว', 'info');
+      });
+      document.getElementById('btn-export-csv').addEventListener('click', exportLogsToCSV);
+
+      // Academic Framework / IOC Modal
+      const iocModal = document.getElementById('ioc-modal');
+      const closeIocModal = () => iocModal.classList.add('hidden');
+      document.getElementById('btn-close-ioc').addEventListener('click', closeIocModal);
+      document.getElementById('btn-reset-triage-from-ioc').addEventListener('click', startNewParticipant);
+      iocModal.addEventListener('click', (e) => {
+        if (e.target === iocModal) closeIocModal();
+      });
+
+      // Responsive Canvas Resize
+      window.addEventListener('resize', () => {
+        if (state.currentStage === 'exercise') resizeCanvas();
+      });
+    }
+
+    // Boot application safely after window load
+    window.onload = function() {
+      try {
+        renderTriageQuestions();
+        updateDataLogBadge();
+        syncAdminUI();
+        bindEvents();
+        initStartupFlow();
+      } catch (err) {
+        console.error('ErgoStretch initialization error:', err);
+      }
+    };
+  </script>
+</body>
+</html>
